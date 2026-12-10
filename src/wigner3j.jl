@@ -26,29 +26,31 @@ end
 
 # Tier-1 hardware Int128 binomial fast path for Float64 (zero allocations, exact 1-2 ULP)
 @inline function _wig3jj_fast_f64(
-        tj1::Int, tj2::Int, tj3::Int,
         a1::Int, a2::Int, a3::Int, J::Int,
-        p1::Int, q1::Int, p2::Int, p3::Int,
+        p1::Int, q1::Int, p2::Int, q2::Int, p3::Int, q3::Int,
         kmin::Int, kmax::Int, flip_sign::Bool
     )
     S = Int128(0)
     neg_k = isodd(kmin)
-    c2_base = q1
-    c3_base = p2
     @inbounds for k in kmin:kmax
-        t = Int128(_binom_u64(a1, k)) * Int128(_binom_u64(a2, c2_base - k)) *
-            Int128(_binom_u64(a3, c3_base - k))
+        t = Int128(_binom_u64(a1, k)) * Int128(_binom_u64(a2, q1 - k)) *
+            Int128(_binom_u64(a3, p2 - k))
         S = neg_k ? (S - t) : (S + t)
         neg_k = !neg_k
     end
     S == 0 && return 0.0
+    # Balanced Float64 factorial ratios (J + 1 <= 170 => every factor in _FACT_F64, zero overflow!)
     @inbounds begin
-        num = Float64(_binom_u64(tj1, a1)) * Float64(_binom_u64(tj2, a1))
-        den = Float64(J + 1) * Float64(_binom_u64(J, a1)) *
-            Float64(_binom_u64(tj1, p1)) * Float64(_binom_u64(tj2, p2)) *
-            Float64(_binom_u64(tj3, p3))
+        r1 = (_FACT_F64[p1 + 1] / _FACT_F64[J + 2]) * (_FACT_F64[q1 + 1] / _FACT_F64[a1 + 1])
+        r2 = (_FACT_F64[p2 + 1] / _FACT_F64[a2 + 1]) * (_FACT_F64[q2 + 1] / _FACT_F64[a3 + 1])
+        r3 = _FACT_F64[p3 + 1] * _FACT_F64[q3 + 1]
     end
-    val = Float64(S) * sqrt(num / den)
+    rad = sqrt(r1 * r2 * r3)
+    if !isfinite(rad) || rad == 0.0
+        # Rare extreme scale fallback to exact Mwi
+        return _wig3jj_mwi(Float64, a1, a2, a3, J, p1, q1, p2, q2, p3, q3, kmin, kmax, flip_sign)
+    end
+    val = Float64(S) * rad
     return flip_sign ? -val : val
 end
 
@@ -89,9 +91,9 @@ function _wig3jj_mwi(
         c3 = p2 - k + 1
         c4 = k + d2 + 1
         c5 = k + d3 + 1
-        for ip in 1:np_sum
+        @simd for ip in 1:np_sum
             e = fe[ip, c0] + fe[ip, c1] + fe[ip, c2] + fe[ip, c3] + fe[ip, c4] + fe[ip, c5]
-            e > max_e[ip] && (max_e[ip] = e)
+            max_e[ip] = max(max_e[ip], e)
         end
     end
 
@@ -106,7 +108,7 @@ function _wig3jj_mwi(
         c3 = p2 - k + 1
         c4 = k + d2 + 1
         c5 = k + d3 + 1
-        for ip in 1:np_sum
+        @simd for ip in 1:np_sum
             term_e[ip] = max_e[ip] - (
                 fe[ip, c0] + fe[ip, c1] + fe[ip, c2] +
                     fe[ip, c3] + fe[ip, c4] + fe[ip, c5]
@@ -188,12 +190,12 @@ function wig3jj(
 
     flip_sign = isodd((tj1 - tj2 - tm3) >> 1)
 
-    if T === Float64 && J <= _BINOM_MAX_N
+    if T === Float64 && J <= 169 && a1 <= _BINOM_MAX_N && a2 <= _BINOM_MAX_N && a3 <= _BINOM_MAX_N
         @inbounds bits = _BINOM_MAX_BITS[a1 + 1] + _BINOM_MAX_BITS[a2 + 1] +
             _BINOM_MAX_BITS[a3 + 1] + (64 - leading_zeros(UInt64(kmax - kmin + 1)))
         if bits <= 125
             return _wig3jj_fast_f64(
-                tj1, tj2, tj3, a1, a2, a3, J, p1, q1, p2, p3,
+                a1, a2, a3, J, p1, q1, p2, q2, p3, q3,
                 kmin, kmax, flip_sign
             )
         end

@@ -38,27 +38,32 @@ end
     d3 = t3 - sc
     S = Int128(0)
     neg_k = isodd(kmin)
-    sd1 = sd + 1
+    # sd == kmin, so at k == kmin: binom(k+1, sd+1) == 1
+    b_top = UInt128(1)
     @inbounds for k in kmin:kmax
-        term = Int128(_binom_u64(k + 1, sd1)) *
+        term = Int128(b_top) *
             Int128(_binom_u64(d1, k - sa)) *
             Int128(_binom_u64(d2, k - sb)) *
             Int128(_binom_u64(d3, k - sc))
         S = neg_k ? (S - term) : (S + term)
         neg_k = !neg_k
+        if k < kmax
+            b_top = div(b_top * UInt128(k + 2), UInt128(k - sd + 1))
+        end
     end
     S == 0 && return 0.0
-    # Compute exact prefactor in Float64 (all triangles <= 1, all factorials <= 66!)
     tri_prod = _tri_f64(tj1, tj2, tj3) * _tri_f64(tj1, tj5, tj6) *
         _tri_f64(tj4, tj2, tj6) * _tri_f64(tj4, tj5, tj3)
-    @inbounds ratio = _FACT_F64[sd1 + 1] /
+    @inbounds ratio = _FACT_F64[sd + 2] /
         (_FACT_F64[d1 + 1] * _FACT_F64[d2 + 1] * _FACT_F64[d3 + 1])
-    return Float64(S) * (sqrt(tri_prod) * ratio)
+    val = Float64(S) * (sqrt(tri_prod) * ratio)
+    if !isfinite(val) || val == 0.0
+        return _wig6jj_mwi(Float64, tj1, tj2, tj3, tj4, tj5, tj6, sa, sb, sc, sd, t1, t2, t3, kmin, kmax)
+    end
+    return val
 end
 
 # Shared exact prime-factorized 6j Racah sum into `(sum_mwi, min_e)` (used by both 6j & 9j!)
-# Evaluates Σ_{k=kmin}^{kmax} (-1)^k (k+1)! / [(k-s1)!(k-s2)!(k-s3)!(k-s4)!(t1-k)!(t2-k)!(t3-k)!]
-# = sum_mwi * ∏_{ip=1}^{np} p_ip^{min_e[ip]}
 function _racah_6j_sum_mwi!(
         sum_mwi::Mwi, min_e::Vector{Int32}, term_mwi::Mwi,
         term_e::Vector{Int32}, tbl::PrimeTable, np::Int,
@@ -79,12 +84,12 @@ function _racah_6j_sum_mwi!(
         d1 = t1 - k + 1
         d2 = t2 - k + 1
         d3 = t3 - k + 1
-        for ip in 1:np
+        @simd for ip in 1:np
             e = fe[ip, ck] - (
                 fe[ip, c1] + fe[ip, c2] + fe[ip, c3] + fe[ip, c4] +
                     fe[ip, d1] + fe[ip, d2] + fe[ip, d3]
             )
-            e < min_e[ip] && (min_e[ip] = e)
+            min_e[ip] = min(min_e[ip], e)
         end
     end
 
@@ -99,7 +104,7 @@ function _racah_6j_sum_mwi!(
         d1 = t1 - k + 1
         d2 = t2 - k + 1
         d3 = t3 - k + 1
-        for ip in 1:np
+        @simd for ip in 1:np
             e = fe[ip, ck] - (
                 fe[ip, c1] + fe[ip, c2] + fe[ip, c3] + fe[ip, c4] +
                     fe[ip, d1] + fe[ip, d2] + fe[ip, d3]
@@ -212,7 +217,7 @@ function wig6jj(
     kmax = min(t1, t2, t3)
     kmin > kmax && return zero(T)
 
-    if T === Float64 && kmax + 1 <= _BINOM_MAX_N
+    if T === Float64 && kmax + 1 <= 169
         # Pick sd = kmin = max(s1..s4) so binom(k+1, sd+1) stays minimal!
         sa, sb, sc, sd = if kmin == s4
             s1, s2, s3, s4
@@ -227,17 +232,19 @@ function wig6jj(
         d2 = t2 - sb
         d3 = t3 - sc
         if d1 <= _BINOM_MAX_N && d2 <= _BINOM_MAX_N && d3 <= _BINOM_MAX_N
-            # Tight upper bound on binom(kmax+1, sd+1)
-            b_top = min(sd + 1, kmax - sd)
-            top_bits = b_top == 0 ? 1 : (64 - leading_zeros(_binom_u64(kmax + 1, b_top)))
-            @inbounds bits = top_bits + _BINOM_MAX_BITS[d1 + 1] +
-                _BINOM_MAX_BITS[d2 + 1] + _BINOM_MAX_BITS[d3 + 1] +
-                (64 - leading_zeros(UInt64(kmax - kmin + 1)))
-            if bits <= 125
-                return _wig6jj_fast_f64(
-                    tj1, tj2, tj3, tj4, tj5, tj6,
-                    sa, sb, sc, sd, t1, t2, t3, kmin, kmax
-                )
+            @inbounds top_val = _FACT_F64[kmax + 2] /
+                (_FACT_F64[sd + 2] * _FACT_F64[kmax - sd + 1])
+            if top_val < 1.0e30
+                top_bits = ceil(Int, log2(max(1.0, top_val))) + 1
+                @inbounds bits = top_bits + _BINOM_MAX_BITS[d1 + 1] +
+                    _BINOM_MAX_BITS[d2 + 1] + _BINOM_MAX_BITS[d3 + 1] +
+                    (64 - leading_zeros(UInt64(kmax - kmin + 1)))
+                if bits <= 124
+                    return _wig6jj_fast_f64(
+                        tj1, tj2, tj3, tj4, tj5, tj6,
+                        sa, sb, sc, sd, t1, t2, t3, kmin, kmax
+                    )
+                end
             end
         end
     end

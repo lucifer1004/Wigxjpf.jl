@@ -60,18 +60,68 @@ end
     return dst
 end
 
+# Bit-shift Mwi left by `bits` (exact multiplication by 2^bits in O(limbs) ops!)
+@inline function mwi_shl!(x::Mwi, bits::Int)
+    (x.len == 0 || bits <= 0) && return x
+    word_shift = bits >> 6
+    bit_shift = bits & 63
+    n = x.len
+    limbs = x.limbs
+    if bit_shift == 0
+        new_n = n + word_shift
+        _mwi_ensure!(x, new_n)
+        limbs = x.limbs
+        @inbounds for i in n:-1:1
+            limbs[i + word_shift] = limbs[i]
+        end
+        @inbounds for i in 1:word_shift
+            limbs[i] = UInt64(0)
+        end
+        x.len = new_n
+        return x
+    end
+    rshift = 64 - bit_shift
+    top_carry = @inbounds limbs[n] >> rshift
+    new_n = n + word_shift + (top_carry != 0 ? 1 : 0)
+    _mwi_ensure!(x, new_n)
+    limbs = x.limbs
+    if top_carry != 0
+        @inbounds limbs[new_n] = top_carry
+    end
+    @inbounds for i in n:-1:2
+        limbs[i + word_shift] = (limbs[i] << bit_shift) | (limbs[i - 1] >> rshift)
+    end
+    @inbounds limbs[1 + word_shift] = limbs[1] << bit_shift
+    @inbounds for i in 1:word_shift
+        limbs[i] = UInt64(0)
+    end
+    x.len = new_n
+    return x
+end
+
 # Multiply Mwi in-place by UInt64 scalar using native 64×64 -> 128 bit carry
 @inline function mwi_mul_u64!(x::Mwi, factor::UInt64)
-    (x.len == 0 || factor == 1) && return x
+    n = x.len
+    (n == 0 || factor == 1) && return x
     if factor == 0
         x.len = 0
         x.neg = false
         return x
     end
-    n = x.len
+    limbs = x.limbs
+    if n == 1
+        @inbounds prod = UInt128(limbs[1]) * UInt128(factor)
+        @inbounds limbs[1] = prod % UInt64
+        hi = (prod >> 64) % UInt64
+        if hi != 0
+            _mwi_ensure!(x, 2)
+            @inbounds x.limbs[2] = hi
+            x.len = 2
+        end
+        return x
+    end
     f128 = UInt128(factor)
     carry = UInt64(0)
-    limbs = x.limbs
     @inbounds for i in 1:n
         prod = UInt128(limbs[i]) * f128 + UInt128(carry)
         limbs[i] = prod % UInt64
@@ -85,28 +135,49 @@ end
     return x
 end
 
-# Multiply Mwi in-place by ∏_{ip=1}^{np} primes[ip]^exps[ip] (for exps[ip] > 0),
-# batching small prime powers into UInt64 chunks to minimize limb sweeps!
+# Multiply Mwi in-place by ∏_{ip=1}^{np} primes[ip]^exps[ip] (for exps[ip] > 0):
+# - p == 2 (ip == 1) handled in O(limbs) via bit-shift mwi_shl!
+# - odd primes p >= 3 use precomputed UInt64 prime-power table + UInt128 batching!
 function mwi_mul_prime_powers!(x::Mwi, tbl::PrimeTable, exps::Vector{Int32}, np::Int)
+    (x.len == 0 || np == 0) && return x
+    @inbounds e2 = Int(exps[1])
     primes = tbl.primes
     limits = tbl.mul_limit
+    poff = tbl.pow_offset
+    pmax = tbl.pow_max_e
+    pvals = tbl.pow_vals
+
     acc = UInt64(1)
-    @inbounds for ip in 1:np
+    @inbounds for ip in 2:np
         e = exps[ip]
         e <= 0 && continue
-        p = UInt64(primes[ip])
-        lim = limits[ip]
-        while e > 0
-            if acc > lim
+        if e == Int32(1)
+            p = UInt64(primes[ip])
+            if acc <= limits[ip]
+                acc *= p
+            else
                 mwi_mul_u64!(x, acc)
                 acc = p
-            else
-                acc *= p
             end
-            e -= Int32(1)
+        else
+            me = pmax[ip]
+            off = poff[ip]
+            while e > me
+                mwi_mul_u64!(x, pvals[off + me])
+                e -= me
+            end
+            pf = pvals[off + e]
+            prod = UInt128(acc) * UInt128(pf)
+            if (prod >> 64) == 0
+                acc = prod % UInt64
+            else
+                mwi_mul_u64!(x, acc)
+                acc = pf
+            end
         end
     end
     acc > 1 && mwi_mul_u64!(x, acc)
+    e2 > 0 && mwi_shl!(x, e2)
     return x
 end
 

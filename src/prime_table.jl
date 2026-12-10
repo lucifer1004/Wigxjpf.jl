@@ -44,6 +44,10 @@ struct PrimeTable
     n_primes_for::Vector{Int32}
     # max_mul_limit[ip] = typemax(UInt64) ÷ UInt64(primes[ip]) for batched multiply
     mul_limit::Vector{UInt64}
+    # Precomputed powers p^e < 2^64 for every prime (eliminates inner while loops!)
+    pow_offset::Vector{Int32}
+    pow_max_e::Vector{Int32}
+    pow_vals::Vector{UInt64}
 end
 
 function _sieve_primes(n::Int)
@@ -98,7 +102,31 @@ function build_prime_table(max_fact::Int)
         end
         n_primes_for[n + 1] = cnt
     end
-    return PrimeTable(mf, primes, fact_exp, n_primes_for, mul_limit)
+
+    # Precompute flat prime-power table: pow_vals[pow_offset[ip] + e] == p^e for 1 <= e <= pow_max_e[ip]
+    pow_offset = Vector{Int32}(undef, np)
+    pow_max_e = Vector{Int32}(undef, np)
+    pow_vals = UInt64[]
+    sizehint!(pow_vals, 4 * np)
+    @inbounds for ip in 1:np
+        pow_offset[ip] = Int32(length(pow_vals))
+        p = UInt64(primes[ip])
+        lim = mul_limit[ip]
+        v = p
+        e = Int32(1)
+        push!(pow_vals, v)
+        while v <= lim
+            v *= p
+            e += Int32(1)
+            push!(pow_vals, v)
+        end
+        pow_max_e[ip] = e
+    end
+
+    return PrimeTable(
+        mf, primes, fact_exp, n_primes_for, mul_limit,
+        pow_offset, pow_max_e, pow_vals
+    )
 end
 
 const _GLOBAL_TABLE_LOCK = ReentrantLock()
