@@ -283,34 +283,22 @@ using Quadmath
         Wigxjpf.wig_table_free()
     end
 
-    @testset "Float128 precision (Quadmath extension)" begin
-        # Skip Float128 tests on unsupported platforms
-        # Float128 only works on x86/x86_64 Linux and Windows
-        if !((Sys.ARCH ∈ (:x86_64, :i686)) && (Sys.islinux() || Sys.iswindows()))
-            @info "Skipping Float128 tests on unsupported platform: $(Sys.MACHINE)"
-            @test_skip false  # Mark as skipped rather than passing
-            return
-        end
-
-        # Initialize both Float64 and Float128 libraries
-        # (Float128 tests compare against Float64 results)
+    @testset "Float128 precision (all platforms, pure Julia)" begin
+        # Initialize both Float64 and Float128 (now works natively on macOS/ARM64/Linux/Windows!)
         Wigxjpf.wig_table_init(400, 9)
         Wigxjpf.wig_temp_init(400)
         wig_table_init(Float128, 400, 9)
         wig_temp_init(Float128, 400)
 
         @testset "Wigner 3-j with Float128" begin
-            # Test basic functionality
             result_f64 = Wigxjpf.wig3jj(3, 3, 2, 3, -1, -2)
             result_f128 = Wigxjpf.wig3jj(Float128, 3, 3, 2, 3, -1, -2)
 
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # Test high-precision case where Float64 might lose precision
             result_f128 = Wigxjpf.wig3jj(Float128, 400, 400, 400, -20, 120, -100)
             @test result_f128 isa Float128
-            # Float128 should give more accurate result than Float64
             @test abs(Float64(result_f128) - 0.000749392731398951) < 1.0e-15
         end
 
@@ -321,7 +309,6 @@ using Quadmath
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # High-precision case
             result_f128 = Wigxjpf.wig6jj(Float128, 400, 400, 400, 400, 400, 400)
             @test result_f128 isa Float128
             @test abs(Float64(result_f128) - 0.000155903212413242) < 1.0e-15
@@ -334,16 +321,67 @@ using Quadmath
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # High-precision case
             result_f128 = Wigxjpf.wig9jj(Float128, 200, 160, 100, 100, 200, 140, 120, 100, 200)
             @test result_f128 isa Float128
             @test abs(Float64(result_f128) - 1.05597798065761e-7) < 1.0e-20
         end
 
-        # Clean up both libraries
         Wigxjpf.wig_temp_free()
         Wigxjpf.wig_table_free()
         wig_temp_free(Float128)
         wig_table_free(Float128)
+    end
+
+    @testset "BigFloat arbitrary precision & zero-init auto-growth" begin
+        bf3 = setprecision(256) do; wig3jj(BigFloat, 400, 400, 400, -20, 120, -100); end
+        f128_3 = wig3jj(Float128, 400, 400, 400, -20, 120, -100)
+        @test abs(BigFloat(f128_3) - bf3) / abs(bf3) < 1e-32
+
+        bf6 = setprecision(256) do; wig6jj(BigFloat, 400, 400, 400, 400, 400, 400); end
+        f128_6 = wig6jj(Float128, 400, 400, 400, 400, 400, 400)
+        @test abs(BigFloat(f128_6) - bf6) / abs(bf6) < 1e-32
+    end
+
+    @testset "Schulten-Gordon recurrence wig3jj_all_j3 / wig3jj_all_j3!" begin
+        test_pairs = [
+            (2, 2, 2, 0),
+            (3, 3, 3, -1),
+            (10, 10, 0, 0),          # m1 = m2 = 0 (2-term Gaunt fast path!)
+            (40, 60, 0, 0),          # large m1 = m2 = 0
+            (20, 20, 4, -4),         # tj3_min == 0 (m3 = 0, m1 = -m2 != 0)
+            (30, 60, 4, 4),          # general asymmetric integers
+            (31, 45, -7, 13),        # general half-integers
+            (120, 140, -20, 40),     # large j3 sweep (121 values!)
+            (200, 200, -20, 120),    # huge j3 sweep (151 values!)
+        ]
+        for (tj1, tj2, tm1, tm2) in test_pairs
+            tm3 = -(tm1 + tm2)
+            lo, hi, vals = wig3jj_all_j3(tj1, tj2, tm1, tm2)
+            @test lo == max(abs(tj1 - tj2), abs(tm3))
+            @test hi == tj1 + tj2
+            # Verify orthogonality Σ (2j3 + 1) f(j3)^2 == 1
+            ortho = sum((lo + 2 * (k - 1) + 1) * vals[k]^2 for k in eachindex(vals))
+            @test isapprox(ortho, 1.0; rtol=1e-13)
+            # Cross-check EVERY j3 against exact prime-factorized wig3jj!
+            for (k, tj3) in enumerate(lo:2:hi)
+                ref = wig3jj(tj1, tj2, tj3, tm1, tm2, tm3)
+                @test isapprox(vals[k], ref; atol=1e-13, rtol=1e-12)
+            end
+        end
+
+        # Zero-allocation in-place wig3jj_all_j3! + Float128 recurrence accuracy
+        buf = zeros(Float64, 200)
+        wig3jj_all_j3!(buf, 60, 80, 4, -10)
+        @test (@allocated wig3jj_all_j3!(buf, 60, 80, 4, -10)) == 0
+
+        lo128, hi128, v128 = wig3jj_all_j3(Float128, 30, 60, 4, 4)
+        for (k, tj3) in enumerate(lo128:2:hi128)
+            ref128 = wig3jj(Float128, 30, 60, tj3, 4, 4, -8)
+            @test abs(v128[k] - ref128) < Float128(1e-30)
+        end
+
+        # Invalid inputs return empty range (1, -1)
+        @test wig3jj_all_j3(4, 4, 6, 0) == (1, -1, Float64[])
+        @test wig3jj_all_j3(4, 4, 1, 0) == (1, -1, Float64[])
     end
 end
