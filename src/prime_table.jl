@@ -113,7 +113,7 @@ const _GLOBAL_PRIME_TABLE = Ref{PrimeTable}(build_prime_table(64))
 end
 
 @noinline function _grow_prime_table!(needed_fact::Int)
-    lock(_GLOBAL_TABLE_LOCK) do
+    return lock(_GLOBAL_TABLE_LOCK) do
         tbl = _GLOBAL_PRIME_TABLE[]
         if needed_fact > tbl.max_fact
             new_max = max(needed_fact, 2 * tbl.max_fact)

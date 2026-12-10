@@ -333,13 +333,17 @@ using Quadmath
     end
 
     @testset "BigFloat arbitrary precision & zero-init auto-growth" begin
-        bf3 = setprecision(256) do; wig3jj(BigFloat, 400, 400, 400, -20, 120, -100); end
+        bf3 = setprecision(256) do;
+            wig3jj(BigFloat, 400, 400, 400, -20, 120, -100)
+        end
         f128_3 = wig3jj(Float128, 400, 400, 400, -20, 120, -100)
-        @test abs(BigFloat(f128_3) - bf3) / abs(bf3) < 1e-32
+        @test abs(BigFloat(f128_3) - bf3) / abs(bf3) < 1.0e-32
 
-        bf6 = setprecision(256) do; wig6jj(BigFloat, 400, 400, 400, 400, 400, 400); end
+        bf6 = setprecision(256) do;
+            wig6jj(BigFloat, 400, 400, 400, 400, 400, 400)
+        end
         f128_6 = wig6jj(Float128, 400, 400, 400, 400, 400, 400)
-        @test abs(BigFloat(f128_6) - bf6) / abs(bf6) < 1e-32
+        @test abs(BigFloat(f128_6) - bf6) / abs(bf6) < 1.0e-32
     end
 
     @testset "Schulten-Gordon recurrence wig3jj_all_j3 / wig3jj_all_j3!" begin
@@ -361,11 +365,11 @@ using Quadmath
             @test hi == tj1 + tj2
             # Verify orthogonality Σ (2j3 + 1) f(j3)^2 == 1
             ortho = sum((lo + 2 * (k - 1) + 1) * vals[k]^2 for k in eachindex(vals))
-            @test isapprox(ortho, 1.0; rtol=1e-13)
+            @test isapprox(ortho, 1.0; rtol = 1.0e-13)
             # Cross-check EVERY j3 against exact prime-factorized wig3jj!
             for (k, tj3) in enumerate(lo:2:hi)
                 ref = wig3jj(tj1, tj2, tj3, tm1, tm2, tm3)
-                @test isapprox(vals[k], ref; atol=1e-13, rtol=1e-12)
+                @test isapprox(vals[k], ref; atol = 1.0e-13, rtol = 1.0e-12)
             end
         end
 
@@ -377,7 +381,7 @@ using Quadmath
         lo128, hi128, v128 = wig3jj_all_j3(Float128, 30, 60, 4, 4)
         for (k, tj3) in enumerate(lo128:2:hi128)
             ref128 = wig3jj(Float128, 30, 60, tj3, 4, 4, -8)
-            @test abs(v128[k] - ref128) < Float128(1e-30)
+            @test abs(v128[k] - ref128) < Float128(1.0e-30)
         end
 
         # Invalid inputs return empty range (1, -1)

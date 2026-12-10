@@ -2,7 +2,7 @@
 # Evaluates ALL Wigner 3-j symbols (j1 j2 j3; m1 m2 m3) for j3 ∈ [j3_min, j3_max]
 # simultaneously in O(j) flops with exponential stability (inward from both wings).
 
-@inline function _sg_A(::Type{T}, j1::T, j2::T, m3::T, j3::T) where {T<:AbstractFloat}
+@inline function _sg_A(::Type{T}, j1::T, j2::T, m3::T, j3::T) where {T <: AbstractFloat}
     j3_sq = j3 * j3
     d12 = j1 - j2
     s12 = j1 + j2 + one(T)
@@ -10,11 +10,13 @@
     return val > zero(T) ? sqrt(val) : zero(T)
 end
 
-@inline function _sg_B(::Type{T}, j1::T, j2::T, m1::T, m2::T, m3::T, j3::T) where {T<:AbstractFloat}
+@inline function _sg_B(::Type{T}, j1::T, j2::T, m1::T, m2::T, m3::T, j3::T) where {T <: AbstractFloat}
     # Schulten & Gordon (1975) Eq. (3):
     # j3 * A(j3+1) * f(j3+1) + B(j3) * f(j3) + (j3+1) * A(j3) * f(j3-1) = 0
-    return -(T(2) * j3 + one(T)) * (j1 * (j1 + one(T)) * m3 - j2 * (j2 + one(T)) * m3 -
-                                    j3 * (j3 + one(T)) * (m2 - m1))
+    return -(T(2) * j3 + one(T)) * (
+        j1 * (j1 + one(T)) * m3 - j2 * (j2 + one(T)) * m3 -
+            j3 * (j3 + one(T)) * (m2 - m1)
+    )
 end
 
 @doc raw"""
@@ -30,13 +32,15 @@ Writes results into `out[1:n]` where `n = (two_j3_max - two_j3_min) ÷ 2 + 1`,
 with `out[k]` holding `two_j3 = two_j3_min + 2 * (k - 1)`. Returns
 `(two_j3_min, two_j3_max)` (or `(1, -1)` if no valid `j3` exists).
 """
-function wig3jj_all_j3!(out::AbstractVector{T}, two_j1::Integer, two_j2::Integer,
-                        two_m1::Integer, two_m2::Integer) where {T<:AbstractFloat}
+function wig3jj_all_j3!(
+        out::AbstractVector{T}, two_j1::Integer, two_j2::Integer,
+        two_m1::Integer, two_m2::Integer
+    ) where {T <: AbstractFloat}
     tj1, tj2 = Int(two_j1), Int(two_j2)
     tm1, tm2 = Int(two_m1), Int(two_m2)
     tm3 = -(tm1 + tm2)
     if tj1 < 0 || tj2 < 0 || abs(tm1) > tj1 || abs(tm2) > tj2 ||
-       (((tj1 - tm1) | (tj2 - tm2)) & 1) != 0
+            (((tj1 - tm1) | (tj2 - tm2)) & 1) != 0
         return (1, -1)
     end
     tj3_min = max(abs(tj1 - tj2), abs(tm3))
@@ -84,7 +88,7 @@ function wig3jj_all_j3!(out::AbstractVector{T}, two_j1::Integer, two_j2::Integer
             Ajm1 = _sg_A(T, j1, j2, zero(T), jm1)
             val = -(jm1 * Aj) / (j * Ajm1) * val
             # Rescale dynamically if magnitude grows/shrinks to prevent overflow/underflow
-            if abs(val) > T(1e100) || (val != zero(T) && abs(val) < T(1e-100))
+            if abs(val) > T(1.0e100) || (val != zero(T) && abs(val) < T(1.0e-100))
                 scale = one(T) / abs(val)
                 for r in idx:2:n
                     out[r] *= scale
@@ -108,8 +112,8 @@ function wig3jj_all_j3!(out::AbstractVector{T}, two_j1::Integer, two_j2::Integer
     # 1. Sweep UPWARD from j3_min until reaching a local maximum (or midpoint)
     # 2. Sweep DOWNWARD from j3_max down to that matching index k_mid
     # 3. Match ratio at k_mid, normalize by Σ (2j3 + 1) f(j3)^2 == 1, anchor sign at j3_max!
-    hi_thresh = T(1e100)
-    lo_thresh = T(1e-100)
+    hi_thresh = T(1.0e100)
+    lo_thresh = T(1.0e-100)
 
     # Special case: if tj3_min == 0 (only when j1 == j2 and m3 == 0, m1 = -m2 != 0),
     # A(0) == 0 and j3 == 0 gives B(0)*f(0) + A(1)*f(-1) = 0? No: B(0) = 0 too!
@@ -233,13 +237,15 @@ end
 Allocating convenience wrapper around [`wig3jj_all_j3!`](@ref) returning the
 full vector of Wigner 3-j symbols across `two_j3_min : 2 : two_j3_max`.
 """
-function wig3jj_all_j3(::Type{T}, two_j1::Integer, two_j2::Integer,
-                       two_m1::Integer, two_m2::Integer) where {T<:AbstractFloat}
+function wig3jj_all_j3(
+        ::Type{T}, two_j1::Integer, two_j2::Integer,
+        two_m1::Integer, two_m2::Integer
+    ) where {T <: AbstractFloat}
     tj1, tj2 = Int(two_j1), Int(two_j2)
     tm1, tm2 = Int(two_m1), Int(two_m2)
     tm3 = -(tm1 + tm2)
     if tj1 < 0 || tj2 < 0 || abs(tm1) > tj1 || abs(tm2) > tj2 ||
-       (((tj1 - tm1) | (tj2 - tm2)) & 1) != 0
+            (((tj1 - tm1) | (tj2 - tm2)) & 1) != 0
         return (1, -1, T[])
     end
     tj3_min = max(abs(tj1 - tj2), abs(tm3))

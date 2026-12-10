@@ -1,14 +1,16 @@
 # ── Pure-Julia Exact Wigner 9-j Symbol (Johansson & Forssén 2016 Factored 3-Sum)
 
-@inline function _wig9jj_check(tj1::Int, tj2::Int, tj3::Int,
-                               tj4::Int, tj5::Int, tj6::Int,
-                               tj7::Int, tj8::Int, tj9::Int)
+@inline function _wig9jj_check(
+        tj1::Int, tj2::Int, tj3::Int,
+        tj4::Int, tj5::Int, tj6::Int,
+        tj7::Int, tj8::Int, tj9::Int
+    )
     return _tri_valid(tj1, tj2, tj3) &&
-           _tri_valid(tj4, tj5, tj6) &&
-           _tri_valid(tj7, tj8, tj9) &&
-           _tri_valid(tj1, tj4, tj7) &&
-           _tri_valid(tj2, tj5, tj8) &&
-           _tri_valid(tj3, tj6, tj9)
+        _tri_valid(tj4, tj5, tj6) &&
+        _tri_valid(tj7, tj8, tj9) &&
+        _tri_valid(tj1, tj4, tj7) &&
+        _tri_valid(tj2, tj5, tj8) &&
+        _tri_valid(tj3, tj6, tj9)
 end
 
 # Factorize integer v > 0 into prime-exponent increments on acc
@@ -43,10 +45,12 @@ end
 
 # Single-pass exact factored 3-sum for 9j using dynamic global minimum exponent
 # scaling (zero redundant Pass 1, exact local prime-count pruning per 6j block!)
-function _wig9jj_core(::Type{T}, tj1::Int, tj2::Int, tj3::Int,
-                      tj4::Int, tj5::Int, tj6::Int,
-                      tj7::Int, tj8::Int, tj9::Int,
-                      tx_min::Int, tx_max::Int, flip_sign::Bool) where {T<:AbstractFloat}
+function _wig9jj_core(
+        ::Type{T}, tj1::Int, tj2::Int, tj3::Int,
+        tj4::Int, tj5::Int, tj6::Int,
+        tj7::Int, tj8::Int, tj9::Int,
+        tx_min::Int, tx_max::Int, flip_sign::Bool
+    ) where {T <: AbstractFloat}
     max_f = max(
         (tj1 + tj2 + tj3) >> 1, (tj4 + tj5 + tj6) >> 1, (tj7 + tj8 + tj9) >> 1,
         (tj1 + tj4 + tj7) >> 1, (tj2 + tj5 + tj8) >> 1, (tj3 + tj6 + tj9) >> 1,
@@ -116,26 +120,38 @@ function _wig9jj_core(::Type{T}, tj1::Int, tj2::Int, tj3::Int,
 
         # Tight local prime counts for each of the 3 inner 6j sums!
         np1 = Int(tbl.n_primes_for[k1_max + 2])
-        _racah_6j_sum_mwi!(s1_mwi, e_a, term_mwi, term_e, tbl, np1,
-                           s1_1, s1_2, s1_3, s1_4, t1_1, t1_2, t1_3, k1_min, k1_max)
+        _racah_6j_sum_mwi!(
+            s1_mwi, e_a, term_mwi, term_e, tbl, np1,
+            s1_1, s1_2, s1_3, s1_4, t1_1, t1_2, t1_3, k1_min, k1_max
+        )
         s1_mwi.len == 0 && continue
 
         np2 = Int(tbl.n_primes_for[k2_max + 2])
-        _racah_6j_sum_mwi!(s2_mwi, e_b, term_mwi, term_e, tbl, np2,
-                           s2_1, s2_2, s2_3, s2_4, t2_1, t2_2, t2_3, k2_min, k2_max)
+        _racah_6j_sum_mwi!(
+            s2_mwi, e_b, term_mwi, term_e, tbl, np2,
+            s2_1, s2_2, s2_3, s2_4, t2_1, t2_2, t2_3, k2_min, k2_max
+        )
         s2_mwi.len == 0 && continue
 
         np3 = Int(tbl.n_primes_for[k3_max + 2])
-        _racah_6j_sum_mwi!(s3_mwi, e_c, term_mwi, term_e, tbl, np3,
-                           s3_1, s3_2, s3_3, s3_4, t3_1, t3_2, t3_3, k3_min, k3_max)
+        _racah_6j_sum_mwi!(
+            s3_mwi, e_c, term_mwi, term_e, tbl, np3,
+            s3_1, s3_2, s3_3, s3_4, t3_1, t3_2, t3_3, k3_min, k3_max
+        )
         s3_mwi.len == 0 && continue
 
         # Merge e_a, e_b, e_c over np_x = max prime needed for this tx
         max_x_f = max(k1_max + 1, k2_max + 1, k3_max + 1, s1_2 + 1, s1_3 + 1, s2_2 + 1, tx + 1)
         np_x = Int(tbl.n_primes_for[max_x_f + 1])
-        @inbounds for ip in (np1 + 1):np_x; e_a[ip] = Int32(0); end
-        @inbounds for ip in 1:np2; e_a[ip] += e_b[ip]; end
-        @inbounds for ip in 1:np3; e_a[ip] += e_c[ip]; end
+        @inbounds for ip in (np1 + 1):np_x
+            e_a[ip] = Int32(0)
+        end
+        @inbounds for ip in 1:np2
+            e_a[ip] += e_b[ip]
+        end
+        @inbounds for ip in 1:np3
+            e_a[ip] += e_c[ip]
+        end
 
         _add_tri_exp!(e_a, fe, np_x, tj1, tj9, tx, Int32(1))
         _add_tri_exp!(e_a, fe, np_x, tj4, tj8, tx, Int32(1))
@@ -250,9 +266,11 @@ exact prime-factorized triple-sum algorithm of Johansson & Forssén (2016).
 
 All arguments are twice the actual `j` values to represent half-integers exactly.
 """
-function wig9jj(::Type{T}, two_j1::Integer, two_j2::Integer, two_j3::Integer,
-                two_j4::Integer, two_j5::Integer, two_j6::Integer,
-                two_j7::Integer, two_j8::Integer, two_j9::Integer) where {T<:AbstractFloat}
+function wig9jj(
+        ::Type{T}, two_j1::Integer, two_j2::Integer, two_j3::Integer,
+        two_j4::Integer, two_j5::Integer, two_j6::Integer,
+        two_j7::Integer, two_j8::Integer, two_j9::Integer
+    ) where {T <: AbstractFloat}
     tj1, tj2, tj3 = Int(two_j1), Int(two_j2), Int(two_j3)
     tj4, tj5, tj6 = Int(two_j4), Int(two_j5), Int(two_j6)
     tj7, tj8, tj9 = Int(two_j7), Int(two_j8), Int(two_j9)
@@ -313,7 +331,9 @@ function wig9jj(::Type{T}, two_j1::Integer, two_j2::Integer, two_j3::Integer,
     end
 end
 
-@inline wig9jj(two_j1::Integer, two_j2::Integer, two_j3::Integer,
-               two_j4::Integer, two_j5::Integer, two_j6::Integer,
-               two_j7::Integer, two_j8::Integer, two_j9::Integer) =
+@inline wig9jj(
+    two_j1::Integer, two_j2::Integer, two_j3::Integer,
+    two_j4::Integer, two_j5::Integer, two_j6::Integer,
+    two_j7::Integer, two_j8::Integer, two_j9::Integer
+) =
     wig9jj(Float64, two_j1, two_j2, two_j3, two_j4, two_j5, two_j6, two_j7, two_j8, two_j9)

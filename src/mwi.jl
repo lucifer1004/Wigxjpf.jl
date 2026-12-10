@@ -306,7 +306,7 @@ end
 
 # Generic high-precision extraction (Float128, Double64, BigFloat, Arb, etc.):
 # accumulates top limbs scaled to [1, 2) with exact binary exponent `exp2`!
-function mwi_to_mantissa_exp(::Type{T}, x::Mwi) where {T<:AbstractFloat}
+function mwi_to_mantissa_exp(::Type{T}, x::Mwi) where {T <: AbstractFloat}
     n = x.len
     n == 0 && return zero(T), 0
     limbs = x.limbs
@@ -329,8 +329,10 @@ end
 
 # Compute exact signed value of `S / D * sqrt(P / Q)` in type `T` with full
 # exponent tracking (zero intermediate overflow/underflow even for 1e-300..1e300!).
-function _eval_rational_radical(::Type{T}, S::Mwi, D::Mwi, P::Mwi, Q::Mwi,
-                                flip_sign::Bool) where {T<:AbstractFloat}
+function _eval_rational_radical(
+        ::Type{T}, S::Mwi, D::Mwi, P::Mwi, Q::Mwi,
+        flip_sign::Bool
+    ) where {T <: AbstractFloat}
     S.len == 0 && return zero(T)
     s_m, s_e = mwi_to_mantissa_exp(T, S)
     d_m, d_e = mwi_to_mantissa_exp(T, D)

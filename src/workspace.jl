@@ -68,7 +68,7 @@ const _THREAD_WS = Ref{Vector{WigWorkspace}}([WigWorkspace() for _ in 1:max(1, T
 end
 
 @noinline function _grow_thread_ws!(tid::Int)
-    lock(_WS_LOCK) do
+    return lock(_WS_LOCK) do
         vec = _THREAD_WS[]
         if tid > length(vec)
             new_vec = Vector{WigWorkspace}(undef, max(tid, Threads.maxthreadid()))
@@ -114,7 +114,7 @@ function wig_table_init(max_two_j::Integer, wigner_type::Integer)
     return nothing
 end
 
-wig_table_init(::Type{T}, max_two_j::Integer, wigner_type::Integer) where {T<:AbstractFloat} =
+wig_table_init(::Type{T}, max_two_j::Integer, wigner_type::Integer) where {T <: AbstractFloat} =
     wig_table_init(max_two_j, wigner_type)
 
 @doc raw"""
@@ -131,7 +131,7 @@ function wig_temp_init(max_two_j::Integer)
     return nothing
 end
 
-wig_temp_init(::Type{T}, max_two_j::Integer) where {T<:AbstractFloat} =
+wig_temp_init(::Type{T}, max_two_j::Integer) where {T <: AbstractFloat} =
     wig_temp_init(max_two_j)
 
 @doc raw"""
@@ -141,7 +141,7 @@ wig_temp_init(::Type{T}, max_two_j::Integer) where {T<:AbstractFloat} =
 Pre-size the current task/thread's scratch workspace for `max_two_j`.
 """
 wig_thread_temp_init(max_two_j::Integer) = wig_temp_init(max_two_j)
-wig_thread_temp_init(::Type{T}, max_two_j::Integer) where {T<:AbstractFloat} =
+wig_thread_temp_init(::Type{T}, max_two_j::Integer) where {T <: AbstractFloat} =
     wig_temp_init(max_two_j)
 
 @doc raw"""
@@ -154,7 +154,7 @@ function wig_temp_free()
     return nothing
 end
 
-wig_temp_free(::Type{T}) where {T<:AbstractFloat} = wig_temp_free()
+wig_temp_free(::Type{T}) where {T <: AbstractFloat} = wig_temp_free()
 
 @doc raw"""
     wig_table_free()
@@ -164,4 +164,4 @@ No-op retained for backwards compatibility (the shared immutable prime table is
 managed by Julia's GC and stays safe for concurrent readers).
 """
 wig_table_free() = nothing
-wig_table_free(::Type{T}) where {T<:AbstractFloat} = nothing
+wig_table_free(::Type{T}) where {T <: AbstractFloat} = nothing
