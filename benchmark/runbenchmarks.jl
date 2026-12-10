@@ -161,5 +161,10 @@ if !isempty(summary_path)
     end
 end
 
+report_path = get(ENV, "BENCHMARK_REPORT_PATH", "")
+if !isempty(report_path)
+    write(report_path, report)
+end
+
 ccall((:wig_temp_free, libwigxjpf), Cvoid, ())
 ccall((:wig_table_free, libwigxjpf), Cvoid, ())
