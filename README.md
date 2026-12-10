@@ -30,18 +30,20 @@ val6j = wig6jj(2 * 10, 2 * 15, 2 * 10, 2 * 7, 2 * 7, 2 * 9)
 val9j = wig9jj(1, 2, 3, 4, 6, 8, 3, 6, 9)
 ```
 
-## Vectorized `j₃` Sweep (Schulten–Gordon Recurrence)
+## Vectorized Sweeps (Schulten–Gordon 3-j & 6-j Recurrences)
 
-Evaluate all allowed `two_j3 ∈ two_j3_min:2:two_j3_max` in a single `O(j)` pass (with a dedicated 2-term fast path for `m₁ = m₂ = 0` Gaunt coefficients):
+Evaluate all allowed `two_j3 ∈ two_j3_min:2:two_j3_max` or `two_j6 ∈ two_j6_min:2:two_j6_max` in a single `O(j)` pass (with a dedicated 2-term fast path for `m₁ = m₂ = 0` Gaunt coefficients):
 
 ```julia
 using Wigxjpf
 
-lo, hi, vals = wig3jj_all_j3(2 * 30, 2 * 40, 2 * 2, 2 * (-5))
+lo3, hi3, vals3 = wig3jj_all_j3(2 * 30, 2 * 40, 2 * 2, 2 * (-5))
+lo6, hi6, vals6 = wig6jj_all_j6(2 * 25, 2 * 30, 2 * 15, 2 * 20, 2 * 35)
 
-# Zero-allocation in-place version for hot loops
-buf = zeros(Float64, 100)
-lo, hi = wig3jj_all_j3!(buf, 2 * 30, 2 * 40, 0, 0)
+# Zero-allocation in-place versions for hot loops
+buf = zeros(Float64, 200)
+lo3, hi3 = wig3jj_all_j3!(buf, 2 * 30, 2 * 40, 0, 0)
+lo6, hi6 = wig6jj_all_j6!(buf, 2 * 25, 2 * 30, 2 * 15, 2 * 20, 2 * 35)
 ```
 
 ## High Precision (`Float128`, `BigFloat`, `Double64`, ...) on All Platforms

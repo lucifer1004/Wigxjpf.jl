@@ -118,23 +118,23 @@ function _wig9jj_core(
         k3_max = min(t3_1, t3_2, t3_3)
         k3_min > k3_max && continue
 
-        # Tight local prime counts for each of the 3 inner 6j sums!
+        # Tight local prime counts + Tier-1/1.5 Int128/UInt256 inner 6j fast sums!
         np1 = Int(tbl.n_primes_for[k1_max + 2])
-        _racah_6j_sum_mwi!(
+        _racah_6j_sum_fast!(
             s1_mwi, e_a, term_mwi, term_e, tbl, np1,
             s1_1, s1_2, s1_3, s1_4, t1_1, t1_2, t1_3, k1_min, k1_max
         )
         s1_mwi.len == 0 && continue
 
         np2 = Int(tbl.n_primes_for[k2_max + 2])
-        _racah_6j_sum_mwi!(
+        _racah_6j_sum_fast!(
             s2_mwi, e_b, term_mwi, term_e, tbl, np2,
             s2_1, s2_2, s2_3, s2_4, t2_1, t2_2, t2_3, k2_min, k2_max
         )
         s2_mwi.len == 0 && continue
 
         np3 = Int(tbl.n_primes_for[k3_max + 2])
-        _racah_6j_sum_mwi!(
+        _racah_6j_sum_fast!(
             s3_mwi, e_c, term_mwi, term_e, tbl, np3,
             s3_1, s3_2, s3_3, s3_4, t3_1, t3_2, t3_3, k3_min, k3_max
         )

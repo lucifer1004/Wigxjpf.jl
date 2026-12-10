@@ -63,6 +63,99 @@ end
     return val
 end
 
+# Shared fast exact 6-j inner Racah sum into `(sum_mwi, min_e)`!
+# Uses Tier-1 Int128 or Tier-1.5 stack UInt256 binomial summation whenever the
+# inner sum fits in <= 248 bits (bypassing ALL inner prime-factorization loops!),
+# falling back seamlessly to exact prime-factorized `_racah_6j_sum_mwi!` for huge j.
+function _racah_6j_sum_fast!(
+        sum_mwi::Mwi, min_e::Vector{Int32}, term_mwi::Mwi,
+        term_e::Vector{Int32}, tbl::PrimeTable, np::Int,
+        s1::Int, s2::Int, s3::Int, s4::Int,
+        t1::Int, t2::Int, t3::Int,
+        kmin::Int, kmax::Int
+    )
+    if kmax + 1 <= 169
+        sa, sb, sc, sd = if kmin == s4
+            s1, s2, s3, s4
+        elseif kmin == s1
+            s4, s2, s3, s1
+        elseif kmin == s2
+            s1, s4, s3, s2
+        else
+            s1, s2, s4, s3
+        end
+        d1 = t1 - sa
+        d2 = t2 - sb
+        d3 = t3 - sc
+        if d1 <= _BINOM_MAX_N && d2 <= _BINOM_MAX_N && d3 <= _BINOM_MAX_N
+            @inbounds top_val = _FACT_F64[kmax + 2] /
+                (_FACT_F64[sd + 2] * _FACT_F64[kmax - sd + 1])
+            if top_val < 1.0e35
+                top_bits = ceil(Int, log2(max(1.0, top_val))) + 1
+                @inbounds bits = top_bits + _BINOM_MAX_BITS[d1 + 1] +
+                    _BINOM_MAX_BITS[d2 + 1] + _BINOM_MAX_BITS[d3 + 1] +
+                    (64 - leading_zeros(UInt64(kmax - kmin + 1)))
+                if bits <= 124
+                    S = Int128(0)
+                    neg_k = isodd(kmin)
+                    b_top = UInt128(1)
+                    @inbounds for k in kmin:kmax
+                        term = Int128(b_top) *
+                            Int128(_binom_u64(d1, k - sa)) *
+                            Int128(_binom_u64(d2, k - sb)) *
+                            Int128(_binom_u64(d3, k - sc))
+                        S = neg_k ? (S - term) : (S + term)
+                        neg_k = !neg_k
+                        if k < kmax
+                            b_top = div(b_top * UInt128(k + 2), UInt128(k - sd + 1))
+                        end
+                    end
+                    mwi_set_i128!(sum_mwi, S)
+                    fe = tbl.fact_exp
+                    isd, id1, id2, id3 = sd + 2, d1 + 1, d2 + 1, d3 + 1
+                    @inbounds @simd for ip in 1:np
+                        min_e[ip] = fe[ip, isd] - (fe[ip, id1] + fe[ip, id2] + fe[ip, id3])
+                    end
+                    return sum_mwi
+                elseif bits <= 248 && top_bits <= 120
+                    pos_acc = (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+                    neg_acc = (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+                    neg_k = isodd(kmin)
+                    b_top = UInt128(1)
+                    @inbounds for k in kmin:kmax
+                        b12 = UInt128(_binom_u64(d1, k - sa)) * UInt128(_binom_u64(d2, k - sb))
+                        u = _u256_mul_u64(_u256_mul_u128(b_top, b12), _binom_u64(d3, k - sc))
+                        if neg_k
+                            neg_acc = _u256_add(neg_acc, u)
+                        else
+                            pos_acc = _u256_add(pos_acc, u)
+                        end
+                        neg_k = !neg_k
+                        if k < kmax
+                            b_top = div(b_top * UInt128(k + 2), UInt128(k - sd + 1))
+                        end
+                    end
+                    if _u256_ge(pos_acc, neg_acc)
+                        mwi_set_u256!(sum_mwi, _u256_sub(pos_acc, neg_acc), false)
+                    else
+                        mwi_set_u256!(sum_mwi, _u256_sub(neg_acc, pos_acc), true)
+                    end
+                    fe = tbl.fact_exp
+                    isd, id1, id2, id3 = sd + 2, d1 + 1, d2 + 1, d3 + 1
+                    @inbounds @simd for ip in 1:np
+                        min_e[ip] = fe[ip, isd] - (fe[ip, id1] + fe[ip, id2] + fe[ip, id3])
+                    end
+                    return sum_mwi
+                end
+            end
+        end
+    end
+    return _racah_6j_sum_mwi!(
+        sum_mwi, min_e, term_mwi, term_e, tbl, np,
+        s1, s2, s3, s4, t1, t2, t3, kmin, kmax
+    )
+end
+
 # Shared exact prime-factorized 6j Racah sum into `(sum_mwi, min_e)` (used by both 6j & 9j!)
 function _racah_6j_sum_mwi!(
         sum_mwi::Mwi, min_e::Vector{Int32}, term_mwi::Mwi,
@@ -244,6 +337,39 @@ function wig6jj(
                         tj1, tj2, tj3, tj4, tj5, tj6,
                         sa, sb, sc, sd, t1, t2, t3, kmin, kmax
                     )
+                elseif bits <= 248 && top_bits <= 120
+                    # Tier-1.5 stack UInt256 fast path (zero prime loops, zero heap allocations!)
+                    pos_acc = (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+                    neg_acc = (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+                    neg_k = isodd(kmin)
+                    b_top = UInt128(1)
+                    @inbounds for k in kmin:kmax
+                        b12 = UInt128(_binom_u64(d1, k - sa)) * UInt128(_binom_u64(d2, k - sb))
+                        u = _u256_mul_u64(_u256_mul_u128(b_top, b12), _binom_u64(d3, k - sc))
+                        if neg_k
+                            neg_acc = _u256_add(neg_acc, u)
+                        else
+                            pos_acc = _u256_add(pos_acc, u)
+                        end
+                        neg_k = !neg_k
+                        if k < kmax
+                            b_top = div(b_top * UInt128(k + 2), UInt128(k - sd + 1))
+                        end
+                    end
+                    s_val = if _u256_ge(pos_acc, neg_acc)
+                        _u256_to_f64(_u256_sub(pos_acc, neg_acc))
+                    else
+                        -_u256_to_f64(_u256_sub(neg_acc, pos_acc))
+                    end
+                    s_val == 0.0 && return 0.0
+                    tri_prod = _tri_f64(tj1, tj2, tj3) * _tri_f64(tj1, tj5, tj6) *
+                        _tri_f64(tj4, tj2, tj6) * _tri_f64(tj4, tj5, tj3)
+                    @inbounds ratio = _FACT_F64[sd + 2] /
+                        (_FACT_F64[d1 + 1] * _FACT_F64[d2 + 1] * _FACT_F64[d3 + 1])
+                    val = s_val * (sqrt(tri_prod) * ratio)
+                    if isfinite(val) && val != 0.0
+                        return val
+                    end
                 end
             end
         end

@@ -49,6 +49,109 @@ end
     return x
 end
 
+@inline function mwi_set_i128!(x::Mwi, v::Int128)
+    if v == 0
+        x.len = 0
+        x.neg = false
+        return x
+    end
+    neg = v < 0
+    u = neg ? UInt128(-v) : UInt128(v)
+    lo = u % UInt64
+    hi = (u >> 64) % UInt64
+    if hi == 0
+        _mwi_ensure!(x, 1)
+        @inbounds x.limbs[1] = lo
+        x.len = 1
+    else
+        _mwi_ensure!(x, 2)
+        @inbounds x.limbs[1] = lo
+        @inbounds x.limbs[2] = hi
+        x.len = 2
+    end
+    x.neg = neg
+    return x
+end
+
+# ── Stack-allocated 256-bit Unsigned & Signed Integers (Tier-1.5 Fast Path) ──
+
+const UInt256 = NTuple{4, UInt64}
+
+@inline _u256(a::UInt128) = (a % UInt64, (a >> 64) % UInt64, UInt64(0), UInt64(0))
+
+@inline function _u256_mul_u64(x::UInt256, y::UInt64)::UInt256
+    y128 = UInt128(y)
+    p0 = UInt128(x[1]) * y128
+    p1 = UInt128(x[2]) * y128 + (p0 >> 64)
+    p2 = UInt128(x[3]) * y128 + (p1 >> 64)
+    p3 = UInt128(x[4]) * y128 + (p2 >> 64)
+    return (p0 % UInt64, p1 % UInt64, p2 % UInt64, p3 % UInt64)
+end
+
+@inline function _u256_mul_u128(x::UInt128, y::UInt128)::UInt256
+    x0 = UInt128(x % UInt64)
+    x1 = UInt128((x >> 64) % UInt64)
+    y0 = UInt128(y % UInt64)
+    y1 = UInt128((y >> 64) % UInt64)
+    p00 = x0 * y0
+    p01 = x0 * y1
+    p10 = x1 * y0
+    p11 = x1 * y1
+    w0 = p00 % UInt64
+    mid = (p00 >> 64) + (p01 % UInt64) + (p10 % UInt64)
+    w1 = mid % UInt64
+    hi = (mid >> 64) + (p01 >> 64) + (p10 >> 64) + (p11 % UInt64)
+    w2 = hi % UInt64
+    w3 = ((hi >> 64) + (p11 >> 64)) % UInt64
+    return (w0, w1, w2, w3)
+end
+
+@inline function _u256_add(a::UInt256, b::UInt256)::UInt256
+    s0 = UInt128(a[1]) + UInt128(b[1])
+    s1 = UInt128(a[2]) + UInt128(b[2]) + (s0 >> 64)
+    s2 = UInt128(a[3]) + UInt128(b[3]) + (s1 >> 64)
+    s3 = UInt128(a[4]) + UInt128(b[4]) + (s2 >> 64)
+    return (s0 % UInt64, s1 % UInt64, s2 % UInt64, s3 % UInt64)
+end
+
+@inline function _u256_sub(a::UInt256, b::UInt256)::UInt256
+    d0 = UInt128(a[1]) - UInt128(b[1])
+    d1 = UInt128(a[2]) - UInt128(b[2]) - (d0 >> 127)
+    d2 = UInt128(a[3]) - UInt128(b[3]) - (d1 >> 127)
+    d3 = UInt128(a[4]) - UInt128(b[4]) - (d2 >> 127)
+    return (d0 % UInt64, d1 % UInt64, d2 % UInt64, d3 % UInt64)
+end
+
+@inline function _u256_ge(a::UInt256, b::UInt256)::Bool
+    a[4] != b[4] && return a[4] > b[4]
+    a[3] != b[3] && return a[3] > b[3]
+    a[2] != b[2] && return a[2] > b[2]
+    return a[1] >= b[1]
+end
+
+@inline function mwi_set_u256!(x::Mwi, u::UInt256, neg::Bool)
+    len = u[4] != 0 ? 4 : (u[3] != 0 ? 3 : (u[2] != 0 ? 2 : (u[1] != 0 ? 1 : 0)))
+    if len == 0
+        x.len = 0
+        x.neg = false
+        return x
+    end
+    _mwi_ensure!(x, len)
+    @inbounds for i in 1:len
+        x.limbs[i] = u[i]
+    end
+    x.len = len
+    x.neg = neg
+    return x
+end
+
+@inline function _u256_to_f64(u::UInt256)::Float64
+    return Float64(u[1]) +
+        ldexp(Float64(u[2]), 64) +
+        ldexp(Float64(u[3]), 128) +
+        ldexp(Float64(u[4]), 192)
+end
+
 @inline function mwi_copy!(dst::Mwi, src::Mwi)
     n = src.len
     _mwi_ensure!(dst, n)

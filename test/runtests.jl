@@ -388,4 +388,42 @@ using Quadmath
         @test wig3jj_all_j3(4, 4, 6, 0) == (1, -1, Float64[])
         @test wig3jj_all_j3(4, 4, 1, 0) == (1, -1, Float64[])
     end
+
+    @testset "Schulten-Gordon recurrence wig6jj_all_j6 / wig6jj_all_j6!" begin
+        test_tuples = [
+            (4, 4, 2, 4, 2),         # small integers
+            (2, 2, 0, 4, 4),         # j3 = 0
+            (4, 4, 4, 4, 4),         # tj6_min == 0!
+            (12, 12, 8, 9, 7),       # half-integers
+            (16, 16, 16, 16, 14),    # medium symmetric
+            (40, 40, 40, 40, 40),    # medium (41 values, tj6_min == 0)
+            (50, 60, 30, 40, 70),    # asymmetric integers
+            (31, 45, 22, 37, 29),    # asymmetric half-integers
+            (120, 140, 80, 100, 120), # large 6j sweep (121 values!)
+        ]
+        for (tj1, tj2, tj3, tj4, tj5) in test_tuples
+            lo, hi, vals = wig6jj_all_j6(tj1, tj2, tj3, tj4, tj5)
+            @test lo == max(abs(tj1 - tj5), abs(tj2 - tj4))
+            @test hi == min(tj1 + tj5, tj2 + tj4)
+            # Orthogonality: Σ (2j6 + 1)(2j3 + 1) g(j6)^2 == 1
+            ortho = sum((lo + 2 * (k - 1) + 1) * (tj3 + 1) * vals[k]^2 for k in eachindex(vals))
+            @test isapprox(ortho, 1.0; rtol = 1.0e-12)
+            for (k, tj6) in enumerate(lo:2:hi)
+                ref = wig6jj(tj1, tj2, tj3, tj4, tj5, tj6)
+                @test isapprox(vals[k], ref; atol = 1.0e-13, rtol = 1.0e-11)
+            end
+        end
+
+        buf = zeros(Float64, 200)
+        wig6jj_all_j6!(buf, 50, 60, 30, 40, 70)
+        @test (@allocated wig6jj_all_j6!(buf, 50, 60, 30, 40, 70)) == 0
+
+        lo128, hi128, v128 = wig6jj_all_j6(Float128, 30, 40, 20, 34, 26)
+        for (k, tj6) in enumerate(lo128:2:hi128)
+            ref128 = wig6jj(Float128, 30, 40, 20, 34, 26, tj6)
+            @test abs(v128[k] - ref128) < Float128(1.0e-29)
+        end
+
+        @test wig6jj_all_j6(2, 2, 10, 4, 4) == (1, -1, Float64[])
+    end
 end
