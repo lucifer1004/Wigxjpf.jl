@@ -283,34 +283,22 @@ using Quadmath
         Wigxjpf.wig_table_free()
     end
 
-    @testset "Float128 precision (Quadmath extension)" begin
-        # Skip Float128 tests on unsupported platforms
-        # Float128 only works on x86/x86_64 Linux and Windows
-        if !((Sys.ARCH ∈ (:x86_64, :i686)) && (Sys.islinux() || Sys.iswindows()))
-            @info "Skipping Float128 tests on unsupported platform: $(Sys.MACHINE)"
-            @test_skip false  # Mark as skipped rather than passing
-            return
-        end
-
-        # Initialize both Float64 and Float128 libraries
-        # (Float128 tests compare against Float64 results)
+    @testset "Float128 precision (all platforms, pure Julia)" begin
+        # Initialize both Float64 and Float128 (now works natively on macOS/ARM64/Linux/Windows!)
         Wigxjpf.wig_table_init(400, 9)
         Wigxjpf.wig_temp_init(400)
         wig_table_init(Float128, 400, 9)
         wig_temp_init(Float128, 400)
 
         @testset "Wigner 3-j with Float128" begin
-            # Test basic functionality
             result_f64 = Wigxjpf.wig3jj(3, 3, 2, 3, -1, -2)
             result_f128 = Wigxjpf.wig3jj(Float128, 3, 3, 2, 3, -1, -2)
 
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # Test high-precision case where Float64 might lose precision
             result_f128 = Wigxjpf.wig3jj(Float128, 400, 400, 400, -20, 120, -100)
             @test result_f128 isa Float128
-            # Float128 should give more accurate result than Float64
             @test abs(Float64(result_f128) - 0.000749392731398951) < 1.0e-15
         end
 
@@ -321,7 +309,6 @@ using Quadmath
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # High-precision case
             result_f128 = Wigxjpf.wig6jj(Float128, 400, 400, 400, 400, 400, 400)
             @test result_f128 isa Float128
             @test abs(Float64(result_f128) - 0.000155903212413242) < 1.0e-15
@@ -334,16 +321,166 @@ using Quadmath
             @test result_f128 isa Float128
             @test Float64(result_f128) ≈ result_f64 rtol = 1.0e-15
 
-            # High-precision case
             result_f128 = Wigxjpf.wig9jj(Float128, 200, 160, 100, 100, 200, 140, 120, 100, 200)
             @test result_f128 isa Float128
             @test abs(Float64(result_f128) - 1.05597798065761e-7) < 1.0e-20
         end
 
-        # Clean up both libraries
         Wigxjpf.wig_temp_free()
         Wigxjpf.wig_table_free()
         wig_temp_free(Float128)
         wig_table_free(Float128)
+    end
+
+    @testset "BigFloat arbitrary precision & zero-init auto-growth" begin
+        bf3 = setprecision(256) do;
+            wig3jj(BigFloat, 400, 400, 400, -20, 120, -100)
+        end
+        f128_3 = wig3jj(Float128, 400, 400, 400, -20, 120, -100)
+        @test abs(BigFloat(f128_3) - bf3) / abs(bf3) < 1.0e-32
+
+        bf6 = setprecision(256) do;
+            wig6jj(BigFloat, 400, 400, 400, 400, 400, 400)
+        end
+        f128_6 = wig6jj(Float128, 400, 400, 400, 400, 400, 400)
+        @test abs(BigFloat(f128_6) - bf6) / abs(bf6) < 1.0e-32
+    end
+
+    @testset "Schulten-Gordon recurrence wig3jj_all_j3 / wig3jj_all_j3!" begin
+        test_pairs = [
+            (2, 2, 2, 0),
+            (3, 3, 3, -1),
+            (10, 10, 0, 0),          # m1 = m2 = 0 (2-term Gaunt fast path!)
+            (40, 60, 0, 0),          # large m1 = m2 = 0
+            (20, 20, 4, -4),         # tj3_min == 0 (m3 = 0, m1 = -m2 != 0)
+            (30, 60, 4, 4),          # general asymmetric integers
+            (31, 45, -7, 13),        # general half-integers
+            (120, 140, -20, 40),     # large j3 sweep (121 values!)
+            (200, 200, -20, 120),    # huge j3 sweep (151 values!)
+        ]
+        for (tj1, tj2, tm1, tm2) in test_pairs
+            tm3 = -(tm1 + tm2)
+            lo, hi, vals = wig3jj_all_j3(tj1, tj2, tm1, tm2)
+            @test lo == max(abs(tj1 - tj2), abs(tm3))
+            @test hi == tj1 + tj2
+            # Verify orthogonality Σ (2j3 + 1) f(j3)^2 == 1
+            ortho = sum((lo + 2 * (k - 1) + 1) * vals[k]^2 for k in eachindex(vals))
+            @test isapprox(ortho, 1.0; rtol = 1.0e-13)
+            # Cross-check EVERY j3 against exact prime-factorized wig3jj!
+            for (k, tj3) in enumerate(lo:2:hi)
+                ref = wig3jj(tj1, tj2, tj3, tm1, tm2, tm3)
+                @test isapprox(vals[k], ref; atol = 1.0e-13, rtol = 1.0e-12)
+            end
+        end
+
+        # Zero-allocation in-place wig3jj_all_j3! + Float128 recurrence accuracy
+        buf = zeros(Float64, 200)
+        wig3jj_all_j3!(buf, 60, 80, 4, -10)
+        @test (@allocated wig3jj_all_j3!(buf, 60, 80, 4, -10)) == 0
+
+        lo128, hi128, v128 = wig3jj_all_j3(Float128, 30, 60, 4, 4)
+        for (k, tj3) in enumerate(lo128:2:hi128)
+            ref128 = wig3jj(Float128, 30, 60, tj3, 4, 4, -8)
+            @test abs(v128[k] - ref128) < Float128(1.0e-30)
+        end
+
+        # Nodal-zero at meeting point regression test (e.g. (6, 6, 6; -2, 4, -2) == 0)
+        for (tj1, tj2, tm1, tm2) in [(6, 6, -2, 4), (8, 10, -2, 4), (10, 12, 2, 0), (10, 14, -2, 4)]
+            lo_n, hi_n, vn = wig3jj_all_j3(tj1, tj2, tm1, tm2)
+            for (k, tj3) in enumerate(lo_n:2:hi_n)
+                @test isapprox(vn[k], wig3jj(tj1, tj2, tj3, tm1, tm2, -(tm1 + tm2)); atol = 1.0e-13, rtol = 1.0e-12)
+            end
+        end
+
+        # Float32 precision support (floatmax-safe rescaling thresholds)
+        lo32, hi32, v32 = wig3jj_all_j3(Float32, 30, 60, 4, 4)
+        @test eltype(v32) === Float32 && all(isfinite, v32)
+        for (k, tj3) in enumerate(lo32:2:hi32)
+            @test isapprox(Float64(v32[k]), wig3jj(30, 60, tj3, 4, 4, -8); atol = 1.0e-5, rtol = 1.0e-4)
+        end
+
+        # Invalid inputs return empty range (1, -1)
+        @test wig3jj_all_j3(4, 4, 6, 0) == (1, -1, Float64[])
+        @test wig3jj_all_j3(4, 4, 1, 0) == (1, -1, Float64[])
+    end
+
+    @testset "Schulten-Gordon recurrence wig6jj_all_j6 / wig6jj_all_j6!" begin
+        test_tuples = [
+            (4, 4, 2, 4, 2),         # small integers
+            (2, 2, 0, 4, 4),         # j3 = 0
+            (4, 4, 4, 4, 4),         # tj6_min == 0!
+            (12, 12, 8, 9, 7),       # half-integers
+            (16, 16, 16, 16, 14),    # medium symmetric
+            (40, 40, 40, 40, 40),    # medium (41 values, tj6_min == 0)
+            (50, 60, 30, 40, 70),    # asymmetric integers
+            (31, 45, 22, 37, 29),    # asymmetric half-integers
+            (120, 140, 80, 100, 120), # large 6j sweep (121 values!)
+        ]
+        for (tj1, tj2, tj3, tj4, tj5) in test_tuples
+            lo, hi, vals = wig6jj_all_j6(tj1, tj2, tj3, tj4, tj5)
+            @test lo == max(abs(tj1 - tj5), abs(tj2 - tj4))
+            @test hi == min(tj1 + tj5, tj2 + tj4)
+            # Orthogonality: Σ (2j6 + 1)(2j3 + 1) g(j6)^2 == 1
+            ortho = sum((lo + 2 * (k - 1) + 1) * (tj3 + 1) * vals[k]^2 for k in eachindex(vals))
+            @test isapprox(ortho, 1.0; rtol = 1.0e-12)
+            for (k, tj6) in enumerate(lo:2:hi)
+                ref = wig6jj(tj1, tj2, tj3, tj4, tj5, tj6)
+                @test isapprox(vals[k], ref; atol = 1.0e-13, rtol = 1.0e-11)
+            end
+        end
+
+        buf = zeros(Float64, 200)
+        wig6jj_all_j6!(buf, 50, 60, 30, 40, 70)
+        @test (@allocated wig6jj_all_j6!(buf, 50, 60, 30, 40, 70)) == 0
+
+        lo128, hi128, v128 = wig6jj_all_j6(Float128, 30, 40, 20, 34, 26)
+        for (k, tj6) in enumerate(lo128:2:hi128)
+            ref128 = wig6jj(Float128, 30, 40, 20, 34, 26, tj6)
+            @test abs(v128[k] - ref128) < Float128(1.0e-29)
+        end
+
+        # Nodal-zero 6-j meeting point regression tests
+        for (tj1, tj2, tj3, tj4, tj5) in [(4, 6, 4, 8, 6), (4, 12, 14, 18, 12), (4, 22, 20, 22, 6), (6, 8, 12, 12, 12)]
+            lo_n, hi_n, vn = wig6jj_all_j6(tj1, tj2, tj3, tj4, tj5)
+            for (k, tj6) in enumerate(lo_n:2:hi_n)
+                @test isapprox(vn[k], wig6jj(tj1, tj2, tj3, tj4, tj5, tj6); atol = 1.0e-13, rtol = 1.0e-12)
+            end
+        end
+
+        @test wig6jj_all_j6(2, 2, 10, 4, 4) == (1, -1, Float64[])
+    end
+
+    @testset "Adversarial edge cases (Float16/Float32, typemin, ArgumentError, UInt256 rounding)" begin
+        # Float16 & Float32 exactness (no NaN / underflow corruption)
+        @test isapprox(Float64(wig3jj(Float16, 30, 60, 80, 4, 4, -8)), wig3jj(30, 60, 80, 4, 4, -8); rtol = 5.0e-3)
+        @test isapprox(Float64(wig3jj(Float16, 400, 400, 400, -20, 120, -100)), wig3jj(400, 400, 400, -20, 120, -100); rtol = 5.0e-3)
+        @test isapprox(Float64(wig6jj(Float16, 40, 40, 40, 40, 40, 40)), wig6jj(40, 40, 40, 40, 40, 40); rtol = 5.0e-3)
+        _, _, v16_3 = wig3jj_all_j3(Float16, 16, 16, 0, 0)
+        @test all(isfinite, v16_3)
+        _, _, v16_6 = wig6jj_all_j6(Float16, 10, 10, 10, 10, 10)
+        @test all(isfinite, v16_6)
+        _, _, v32_3 = wig3jj_all_j3(Float32, 200, 200, 180, -140)
+        @test all(isfinite, v32_3)
+        _, _, v32_6 = wig6jj_all_j6(Float32, 460, 160, 300, 380, 460)
+        @test all(isfinite, v32_6)
+
+        # typemin(Int) & typemin(Int128) safety
+        @test wig3jj_all_j3(4, 4, typemin(Int), 0) == (1, -1, Float64[])
+        @test wig3jj(4, 4, 4, typemin(Int), 0, 0) == 0.0
+        m = Wigxjpf.Mwi()
+        Wigxjpf.mwi_set_i128!(m, typemin(Int128))
+        @test m.neg && m.len == 2 && m.limbs[1] == 0 && m.limbs[2] == (UInt64(1) << 63)
+
+        # _u256_to_f64 single-rounded exactness
+        u = (0x8f7dbd3f379ee8d1, 0x0b335fb6e2bb7dc8, 0xa53f8facaf896bf4, 0x0000000000000001)
+        exact_u = Float64(
+            BigInt(u[1]) + (BigInt(u[2]) << 64) + (BigInt(u[3]) << 128) + (BigInt(u[4]) << 192)
+        )
+        @test Wigxjpf._u256_to_f64(u) == exact_u
+
+        # Public input validation throws ArgumentError
+        @test_throws ArgumentError wig_table_init(-1, 3)
+        @test_throws ArgumentError wig_table_init(10, 5)
+        @test_throws ArgumentError wig_temp_init(-1)
     end
 end

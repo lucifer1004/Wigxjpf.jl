@@ -1,4 +1,4 @@
-# Wigxjpf
+# Wigxjpf.jl
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://lucifer1004.github.io/Wigxjpf.jl/stable)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://lucifer1004.github.io/Wigxjpf.jl/dev)
@@ -7,109 +7,57 @@
 
 # Introduction
 
-[Wigxjpf.jl](https://github.com/lucifer1004/Wigxjpf.jl) is an unopinionated wrapper of [WIGXJPF](http://fy.chalmers.se/subatom/wigxjpf/), which evaluates Wigner 3j, 6j and 9j symbols accurately using prime factorisation and multi-word integer arithmetic.
+[Wigxjpf.jl](https://github.com/lucifer1004/Wigxjpf.jl) is a **pure-Julia, zero-dependency** implementation of the [WIGXJPF](http://fy.chalmers.se/subatom/wigxjpf/) algorithm (Johansson & Forssén 2016), evaluating Wigner 3-j, 6-j, and 9-j symbols accurately using prime factorization and zero-allocation multi-word integer arithmetic — plus the Schulten–Gordon (1975) bidirectional three-term recurrences (`wig3jj_all_j3` / `wig3jj_all_j3!` and `wig6jj_all_j6` / `wig6jj_all_j6!`) for vectorized sweeps.
 
-# Example
+- **Zero binary dependencies**: no `Wigxjpf_jll` or C library required; works identically on Linux, macOS (Intel & Apple Silicon), Windows, and ARM64.
+- **Arbitrary floating-point precision on all platforms**: `Float64`, `Float128` (`Quadmath.jl`), `Double64` (`DoubleFloats.jl`), `BigFloat`, or any `AbstractFloat` — including `Float128` on macOS and ARM64.
+- **Thread-safe & zero-allocation**: per-thread workspaces and automatic on-demand prime-table growth; legacy `wig_table_init` / `wig_temp_init` / `wig_thread_temp_init` / `wig_temp_free` / `wig_table_free` remain 100% supported (and optional).
+- **Faster than C `Wigxjpf_jll` across 3-j, 6-j, and 9-j**: hardware `Int128` binomial fast paths for small/medium `j` + batched `UInt128` multi-word prime arithmetic for large `j`.
 
-## Standard (Float64) Precision
+# Examples
+
+## Standard (`Float64`) Precision
 
 ```julia
 using Wigxjpf
 
+# Optional warm-up (tables also grow automatically on demand)
 wig_table_init(200, 9)
 wig_temp_init(200)
 
 val3j = wig3jj(2 * 10, 2 * 15, 2 * 10, 2 * (-3), 2 * 12, 2 * (-9))
-
-@show val3j # "val3j = 0.040013817682832936"
-
 val6j = wig6jj(2 * 10, 2 * 15, 2 * 10, 2 * 7, 2 * 7, 2 * 9)
-
-@show val6j # "val6j = 0.01033149734335741"
-
 val9j = wig9jj(1, 2, 3, 4, 6, 8, 3, 6, 9)
-
-@show val9j # "val9j = -0.003015611935232274"
-
-wig_temp_free()
-wig_table_free()
 ```
 
-## High (Float128) Precision
+## Vectorized Sweeps (Schulten–Gordon 3-j & 6-j Recurrences)
 
-For higher precision calculations, use Float128 (requires Julia 1.9+ and x86/x86_64 architecture):
-
-```julia
-using Wigxjpf
-using Quadmath  # Enables Float128 support
-
-# Initialize Float128 library (separate from Float64)
-wig_table_init(Float128, 200, 9)
-wig_temp_init(Float128, 200)
-
-# Pass Float128 as first argument for quad precision
-val3j_f128 = wig3jj(Float128, 2 * 10, 2 * 15, 2 * 10, 2 * (-3), 2 * 12, 2 * (-9))
-
-@show val3j_f128  # Returns Float128 with ~33 decimal digits of precision
-
-wig_temp_free(Float128)
-wig_table_free(Float128)
-```
-
-## Multi-threading
-
-For multi-threaded applications, use `wig_thread_temp_init` instead of `wig_temp_init`:
+Evaluate all allowed `two_j3 ∈ two_j3_min:2:two_j3_max` or `two_j6 ∈ two_j6_min:2:two_j6_max` in a single `O(j)` pass (with a dedicated 2-term fast path for `m₁ = m₂ = 0` Gaunt coefficients):
 
 ```julia
 using Wigxjpf
 
-# Global initialization (once)
-wig_table_init(200, 9)
+lo3, hi3, vals3 = wig3jj_all_j3(2 * 30, 2 * 40, 2 * 2, 2 * (-5))
+lo6, hi6, vals6 = wig6jj_all_j6(2 * 25, 2 * 30, 2 * 15, 2 * 20, 2 * 35)
 
-# Parallel computation
-Threads.@threads for i in 1:100
-    # Initialize thread-local temp storage
-    wig_thread_temp_init(200)
+# Zero-allocation in-place versions for hot loops
+buf = zeros(Float64, 200)
+lo3, hi3 = wig3jj_all_j3!(buf, 2 * 30, 2 * 40, 0, 0)
+lo6, hi6 = wig6jj_all_j6!(buf, 2 * 25, 2 * 30, 2 * 15, 2 * 20, 2 * 35)
+```
 
-    # Compute in this thread
-    val = wig3jj(2 * i, 2 * 10, 2 * 15, 0, 0, 0)
+## High Precision (`Float128`, `BigFloat`, `Double64`, ...) on All Platforms
 
-    # Clean up thread-local storage
-    wig_temp_free()
+```julia
+using Wigxjpf, Quadmath
+
+val3j_f128 = wig3jj(Float128, 400, 400, 400, -20, 120, -100)
+val6j_big  = setprecision(256) do
+    wig6jj(BigFloat, 400, 400, 400, 400, 400, 400)
 end
-
-# Global cleanup (once)
-wig_table_free()
 ```
 
-**Note:** Float128 is only available on x86/x86_64 Linux and Windows. Not available on macOS or ARM.
+# References
 
-## Development
-
-### Pre-commit Hooks
-
-This project uses [pre-commit](https://pre-commit.com/) to maintain code quality. Install and set up:
-
-```bash
-pip install pre-commit
-pre-commit install
-```
-
-The hooks will automatically run on `git commit` and check:
-
-- End-of-file fixes
-- Trailing whitespace
-- TOML/YAML syntax
-- Markdown linting (with auto-fix)
-- Julia code formatting with [Runic](https://github.com/fredrikekre/Runic.jl)
-
-To run manually:
-
-```bash
-pre-commit run --all-files
-```
-
-# Reference
-
-The recommended way to refer to WIGXJPF, when used for computations that are published in a research article, is to cite the following paper:
-H. T. Johansson and C. Forssén, *Fast and Accurate Evaluation of Wigner 3j, 6j, and 9j Symbols Using Prime Factorization and Multiword Integer Arithmetic*, [SIAM J. Sci. Comput.](https://www.siam.org/journals/sisc.php), [38(1) (2016)](http://epubs.siam.org/toc/sjoce3/38/1), [A376-A384](http://dx.doi.org/10.1137/15M1021908).
+- H. T. Johansson and C. Forssén, *Fast and Accurate Evaluation of Wigner 3j, 6j, and 9j Symbols Using Prime Factorization and Multiword Integer Arithmetic*, SIAM J. Sci. Comput. **38**(1), A376–A384 (2016), [doi:10.1137/15M1021908](https://doi.org/10.1137/15M1021908).
+- K. Schulten and R. G. Gordon, *Exact recursive evaluation of 3j- and 6j-coefficients for quantum-mechanical coupling of angular momenta*, J. Math. Phys. **16**, 1961–1970 (1975), [doi:10.1063/1.522426](https://doi.org/10.1063/1.522426).
