@@ -384,6 +384,21 @@ using Quadmath
             @test abs(v128[k] - ref128) < Float128(1.0e-30)
         end
 
+        # Nodal-zero at meeting point regression test (e.g. (6, 6, 6; -2, 4, -2) == 0)
+        for (tj1, tj2, tm1, tm2) in [(6, 6, -2, 4), (8, 10, -2, 4), (10, 12, 2, 0), (10, 14, -2, 4)]
+            lo_n, hi_n, vn = wig3jj_all_j3(tj1, tj2, tm1, tm2)
+            for (k, tj3) in enumerate(lo_n:2:hi_n)
+                @test isapprox(vn[k], wig3jj(tj1, tj2, tj3, tm1, tm2, -(tm1 + tm2)); atol = 1.0e-13, rtol = 1.0e-12)
+            end
+        end
+
+        # Float32 precision support (floatmax-safe rescaling thresholds)
+        lo32, hi32, v32 = wig3jj_all_j3(Float32, 30, 60, 4, 4)
+        @test eltype(v32) === Float32 && all(isfinite, v32)
+        for (k, tj3) in enumerate(lo32:2:hi32)
+            @test isapprox(Float64(v32[k]), wig3jj(30, 60, tj3, 4, 4, -8); atol = 1.0e-5, rtol = 1.0e-4)
+        end
+
         # Invalid inputs return empty range (1, -1)
         @test wig3jj_all_j3(4, 4, 6, 0) == (1, -1, Float64[])
         @test wig3jj_all_j3(4, 4, 1, 0) == (1, -1, Float64[])

@@ -88,7 +88,7 @@ function wig3jj_all_j3!(
             Ajm1 = _sg_A(T, j1, j2, zero(T), jm1)
             val = -(jm1 * Aj) / (j * Ajm1) * val
             # Rescale dynamically if magnitude grows/shrinks to prevent overflow/underflow
-            if abs(val) > T(1.0e100) || (val != zero(T) && abs(val) < T(1.0e-100))
+            if abs(val) > sqrt(floatmax(T)) * T(0.25) || (val != zero(T) && abs(val) < one(T) / (sqrt(floatmax(T)) * T(0.25)))
                 scale = one(T) / abs(val)
                 for r in idx:2:n
                     out[r] *= scale
@@ -108,23 +108,17 @@ function wig3jj_all_j3!(
         return (tj3_min, tj3_max)
     end
 
-    # General bidirectional Schulten–Gordon recurrence:
+    # General bidirectional Schulten–Gordon recurrence with 2-point overlap matching:
     # 1. Sweep UPWARD from j3_min until reaching a local maximum (or midpoint)
-    # 2. Sweep DOWNWARD from j3_max down to that matching index k_mid
-    # 3. Match ratio at k_mid, normalize by Σ (2j3 + 1) f(j3)^2 == 1, anchor sign at j3_max!
-    hi_thresh = T(1.0e100)
-    lo_thresh = T(1.0e-100)
+    # 2. Sweep DOWNWARD from j3_max down to k_mid - 1 (overlapping on 2 consecutive points!)
+    # 3. Match via exact 2-point least-squares ratio (u0*d0 + u1*d1)/(u0^2 + u1^2)
+    #    (immune to nodal zeros since a 2nd-order recurrence never vanishes at 2 consecutive points!)
+    hi_thresh = sqrt(floatmax(T)) * T(0.25)
+    lo_thresh = one(T) / hi_thresh
 
-    # Special case: if tj3_min == 0 (only when j1 == j2 and m3 == 0, m1 = -m2 != 0),
-    # A(0) == 0 and j3 == 0 gives B(0)*f(0) + A(1)*f(-1) = 0? No: B(0) = 0 too!
-    # At j3 = 0, use exact ratio f(1) / f(0) = -(m1 - m2) / sqrt(j1*(j1+1) * ...)?
-    # Even simpler: when tj3_min == 0, j3 = 0 -> exact formula f(0) = (-1)^(j1-m1) / sqrt(2j1+1),
-    # and the downward sweep from j3_max all the way to j3 = 1 reaches j3 = 0 cleanly via j3 = 1:
-    # 1 * A(2) * f(2) + B(1) * f(1) + 2 * A(1) * f(0) = 0!
     k_mid = if tj3_min == 0
-        1 # pure downward sweep from j3_max to j3_min == 0 (100% exact, avoids 0/0 at j3=0)
+        1 # pure downward sweep from j3_max to j3_min == 0 (avoids 0/0 at j3 = 0)
     else
-        # Upward sweep from idx = 1 (tj3_min) while growing, stopping at peak or n÷2 + 1
         @inbounds out[1] = one(T)
         k_stop = (n + 1) >> 1
         k_up = 1
@@ -150,7 +144,6 @@ function wig3jj_all_j3!(
             out[k_up] = next_v
             prev_v = cur_v
             cur_v = next_v
-            # Stop once we pass the classically forbidden rising wing
             if k_up >= 3 && abs(cur_v) < abs(prev_v)
                 break
             end
@@ -158,12 +151,16 @@ function wig3jj_all_j3!(
         k_up
     end
 
-    # Downward sweep from idx = n (tj3_max) down to k_mid
-    up_at_mid = @inbounds out[k_mid]
+    # Save 2 consecutive upward values (u0, u1) at (k_mid - 1, k_mid) before downward sweep
+    u0 = k_mid >= 2 ? (@inbounds out[k_mid - 1]) : zero(T)
+    u1 = @inbounds out[k_mid]
+    down_stop = k_mid >= 2 ? (k_mid - 1) : 1
+
+    # Downward sweep from idx = n (tj3_max) down to down_stop
     @inbounds out[n] = one(T)
     next_v = zero(T)
     cur_v = one(T)
-    @inbounds for idx in n:-1:(k_mid + 1)
+    @inbounds for idx in n:-1:(down_stop + 1)
         tj = tj3_min + 2 * (idx - 1)
         j = T(tj) * T(0.5)
         A_cur = _sg_A(T, j1, j2, m3, j)
@@ -183,29 +180,17 @@ function wig3jj_all_j3!(
         cur_v = prev_v
     end
 
-    # Glue upward branch [1:k_mid-1] onto downward branch [k_mid:n]
-    if k_mid > 1
-        down_at_mid = @inbounds out[k_mid]
-        if abs(up_at_mid) > zero(T)
-            ratio = down_at_mid / up_at_mid
-            @inbounds for r in 1:(k_mid - 1)
-                out[r] *= ratio
-            end
-        else
-            # Fallback: if up_at_mid happened to hit a nodal zero, continue downward to 1!
-            next_v = @inbounds out[k_mid + 1]
-            cur_v = down_at_mid
-            @inbounds for idx in k_mid:-1:2
-                tj = tj3_min + 2 * (idx - 1)
-                j = T(tj) * T(0.5)
-                A_cur = _sg_A(T, j1, j2, m3, j)
-                A_next = _sg_A(T, j1, j2, m3, j + one(T))
-                B_cur = _sg_B(T, j1, j2, m1, m2, m3, j)
-                prev_v = -(j * A_next * next_v + B_cur * cur_v) / ((j + one(T)) * A_cur)
-                out[idx - 1] = prev_v
-                next_v = cur_v
-                cur_v = prev_v
-            end
+    # Glue upward branch [1 : k_mid - 2] onto downward branch [k_mid - 1 : n]
+    if k_mid >= 3
+        d0 = @inbounds out[k_mid - 1]
+        d1 = @inbounds out[k_mid]
+        # Scale u0, u1 by max(|u0|, |u1|) to avoid underflow/overflow in u0^2 + u1^2
+        umax = max(abs(u0), abs(u1))
+        su0 = u0 / umax
+        su1 = u1 / umax
+        ratio = (su0 * d0 + su1 * d1) / (umax * (su0 * su0 + su1 * su1))
+        @inbounds for r in 1:(k_mid - 2)
+            out[r] *= ratio
         end
     end
 
@@ -334,8 +319,8 @@ function wig6jj_all_j6!(
     j4 = T(tj4) * T(0.5)
     j5 = T(tj5) * T(0.5)
 
-    hi_thresh = T(1.0e100)
-    lo_thresh = T(1.0e-100)
+    hi_thresh = sqrt(floatmax(T)) * T(0.25)
+    lo_thresh = one(T) / hi_thresh
 
     k_mid = if tj6_min == 0
         1 # pure downward sweep to j6 = 0 avoids 0/0 at j6 = 0
@@ -372,12 +357,15 @@ function wig6jj_all_j6!(
         k_up
     end
 
-    # Downward sweep from idx = n (tj6_max) down to k_mid
-    up_at_mid = @inbounds out[k_mid]
+    u0 = k_mid >= 2 ? (@inbounds out[k_mid - 1]) : zero(T)
+    u1 = @inbounds out[k_mid]
+    down_stop = k_mid >= 2 ? (k_mid - 1) : 1
+
+    # Downward sweep from idx = n (tj6_max) down to down_stop
     @inbounds out[n] = one(T)
     next_v = zero(T)
     cur_v = one(T)
-    @inbounds for idx in n:-1:(k_mid + 1)
+    @inbounds for idx in n:-1:(down_stop + 1)
         tj = tj6_min + 2 * (idx - 1)
         j = T(tj) * T(0.5)
         E_cur = _sg6_E(T, j1, j2, j4, j5, j)
@@ -397,27 +385,15 @@ function wig6jj_all_j6!(
         cur_v = prev_v
     end
 
-    if k_mid > 1
-        down_at_mid = @inbounds out[k_mid]
-        if abs(up_at_mid) > zero(T)
-            ratio = down_at_mid / up_at_mid
-            @inbounds for r in 1:(k_mid - 1)
-                out[r] *= ratio
-            end
-        else
-            next_v = @inbounds out[k_mid + 1]
-            cur_v = down_at_mid
-            @inbounds for idx in k_mid:-1:2
-                tj = tj6_min + 2 * (idx - 1)
-                j = T(tj) * T(0.5)
-                E_cur = _sg6_E(T, j1, j2, j4, j5, j)
-                E_next = _sg6_E(T, j1, j2, j4, j5, j + one(T))
-                F_cur = _sg6_F(T, j1, j2, j3, j4, j5, j)
-                prev_v = -(j * E_next * next_v + F_cur * cur_v) / ((j + one(T)) * E_cur)
-                out[idx - 1] = prev_v
-                next_v = cur_v
-                cur_v = prev_v
-            end
+    if k_mid >= 3
+        d0 = @inbounds out[k_mid - 1]
+        d1 = @inbounds out[k_mid]
+        umax = max(abs(u0), abs(u1))
+        su0 = u0 / umax
+        su1 = u1 / umax
+        ratio = (su0 * d0 + su1 * d1) / (umax * (su0 * su0 + su1 * su1))
+        @inbounds for r in 1:(k_mid - 2)
+            out[r] *= ratio
         end
     end
 
