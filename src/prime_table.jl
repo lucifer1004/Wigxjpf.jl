@@ -129,11 +129,15 @@ function build_prime_table(max_fact::Int)
     )
 end
 
+mutable struct _AtomicRef{T}
+    @atomic val::T
+end
+
 const _GLOBAL_TABLE_LOCK = ReentrantLock()
-const _GLOBAL_PRIME_TABLE = Ref{PrimeTable}(build_prime_table(64))
+const _GLOBAL_PRIME_TABLE = _AtomicRef{PrimeTable}(build_prime_table(64))
 
 @inline function _get_prime_table(needed_fact::Int)
-    tbl = _GLOBAL_PRIME_TABLE[]
+    tbl = @atomic :acquire _GLOBAL_PRIME_TABLE.val
     if needed_fact <= tbl.max_fact
         return tbl
     end
@@ -142,11 +146,11 @@ end
 
 @noinline function _grow_prime_table!(needed_fact::Int)
     return lock(_GLOBAL_TABLE_LOCK) do
-        tbl = _GLOBAL_PRIME_TABLE[]
+        tbl = @atomic :acquire _GLOBAL_PRIME_TABLE.val
         if needed_fact > tbl.max_fact
             new_max = max(needed_fact, 2 * tbl.max_fact)
             tbl = build_prime_table(new_max)
-            _GLOBAL_PRIME_TABLE[] = tbl
+            @atomic :release _GLOBAL_PRIME_TABLE.val = tbl
         end
         return tbl
     end

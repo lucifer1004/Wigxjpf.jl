@@ -53,23 +53,54 @@ end
     return ws
 end
 
-# Fast per-thread workspace vector (zero hash lookup; safe because Mwi compute
-# functions have zero task-yield points between acquiring and finishing use).
+# Atomic per-thread workspace vector for zero-allocation primitive IEEE floats
+# (Float64/Float32/Float16 have zero yield points inside Mwi compute).
+# For generic AbstractFloat types (which may allocate/yield), use task_local_storage!
 const _WS_LOCK = ReentrantLock()
-const _THREAD_WS = Ref{Vector{WigWorkspace}}([WigWorkspace() for _ in 1:max(1, Threads.maxthreadid())])
+const _THREAD_WS = _AtomicRef{Vector{WigWorkspace}}([WigWorkspace()])
+const _TLS_WS_KEY = :_wigxjpf_task_workspace
 
-@inline function _get_workspace()::WigWorkspace
-    tid = Threads.threadid()
-    vec = _THREAD_WS[]
-    if tid <= length(vec)
-        @inbounds return vec[tid]
+function _init_thread_workspaces!()
+    return lock(_WS_LOCK) do
+        n = max(1, Threads.maxthreadid())
+        vec = @atomic :acquire _THREAD_WS.val
+        if length(vec) < n
+            new_vec = Vector{WigWorkspace}(undef, n)
+            for i in eachindex(vec)
+                new_vec[i] = vec[i]
+            end
+            for i in (length(vec) + 1):n
+                new_vec[i] = WigWorkspace()
+            end
+            @atomic :release _THREAD_WS.val = new_vec
+        end
+        return nothing
     end
-    return _grow_thread_ws!(tid)
 end
 
-@noinline function _grow_thread_ws!(tid::Int)
+@inline function _get_workspace(::Type{T} = Float64)::WigWorkspace where {T <: AbstractFloat}
+    if T === Float64 || T === Float32 || T === Float16
+        tid = Threads.threadid()
+        vec = @atomic :acquire _THREAD_WS.val
+        if tid <= length(vec)
+            @inbounds return vec[tid]
+        end
+        return _grow_thread_ws!()
+    end
+    tls = task_local_storage()
+    ws = get(tls, _TLS_WS_KEY, nothing)
+    if ws === nothing
+        ws = WigWorkspace()
+        tls[_TLS_WS_KEY] = ws
+    end
+    return ws::WigWorkspace
+end
+
+@noinline function _grow_thread_ws!()
     return lock(_WS_LOCK) do
-        vec = _THREAD_WS[]
+        # Re-read threadid AFTER lock acquisition so task migration cannot alias another thread!
+        tid = Threads.threadid()
+        vec = @atomic :acquire _THREAD_WS.val
         if tid > length(vec)
             new_vec = Vector{WigWorkspace}(undef, max(tid, Threads.maxthreadid()))
             for i in eachindex(vec)
@@ -78,7 +109,7 @@ end
             for i in (length(vec) + 1):length(new_vec)
                 new_vec[i] = WigWorkspace()
             end
-            _THREAD_WS[] = new_vec
+            @atomic :release _THREAD_WS.val = new_vec
             vec = new_vec
         end
         return vec[tid]
@@ -108,8 +139,8 @@ completely thread-safe, so calling `wig_table_init` is optional (kept for
 100% backwards compatibility and upfront warm-up).
 """
 function wig_table_init(max_two_j::Integer, wigner_type::Integer)
-    @assert max_two_j >= 0
-    @assert wigner_type ∈ (3, 6, 9)
+    max_two_j >= 0 || throw(ArgumentError("max_two_j must be >= 0 (got $max_two_j)"))
+    wigner_type ∈ (3, 6, 9) || throw(ArgumentError("wigner_type must be 3, 6, or 9 (got $wigner_type)"))
     _get_prime_table(_max_factorial_for(Int(max_two_j), Int(wigner_type)))
     return nothing
 end
@@ -121,36 +152,42 @@ wig_table_init(::Type{T}, max_two_j::Integer, wigner_type::Integer) where {T <: 
     wig_temp_init(max_two_j::Integer)
     wig_temp_init(::Type{T}, max_two_j::Integer)
 
-Pre-size the task-local scratch workspace for `max_two_j` (optional in
-pure-Julia `Wigxjpf.jl`; workspaces allocate lazily per task and never race).
+Pre-size the scratch workspace for `max_two_j` (optional in pure-Julia
+`Wigxjpf.jl`; workspaces resize automatically on demand and are thread-safe).
 """
 function wig_temp_init(max_two_j::Integer)
-    @assert max_two_j >= 0
+    max_two_j >= 0 || throw(ArgumentError("max_two_j must be >= 0 (got $max_two_j)"))
     tbl = _get_prime_table(_max_factorial_for(Int(max_two_j), 9))
-    _ensure_workspace!(_get_workspace(), length(tbl.primes))
+    _ensure_workspace!(_get_workspace(Float64), length(tbl.primes))
     return nothing
 end
 
-wig_temp_init(::Type{T}, max_two_j::Integer) where {T <: AbstractFloat} =
-    wig_temp_init(max_two_j)
+function wig_temp_init(::Type{T}, max_two_j::Integer) where {T <: AbstractFloat}
+    max_two_j >= 0 || throw(ArgumentError("max_two_j must be >= 0 (got $max_two_j)"))
+    tbl = _get_prime_table(_max_factorial_for(Int(max_two_j), 9))
+    _ensure_workspace!(_get_workspace(T), length(tbl.primes))
+    return nothing
+end
 
 @doc raw"""
     wig_thread_temp_init(max_two_j::Integer)
     wig_thread_temp_init(::Type{T}, max_two_j::Integer)
 
-Pre-size the current task/thread's scratch workspace for `max_two_j`.
+Pre-size the current thread/task's scratch workspace for `max_two_j`.
 """
 wig_thread_temp_init(max_two_j::Integer) = wig_temp_init(max_two_j)
 wig_thread_temp_init(::Type{T}, max_two_j::Integer) where {T <: AbstractFloat} =
-    wig_temp_init(max_two_j)
+    wig_temp_init(T, max_two_j)
 
 @doc raw"""
     wig_temp_free()
     wig_temp_free(::Type{T})
 
-Release the current task's scratch workspace (no-op safe if called repeatedly).
+No-op for primitive IEEE floats (per-thread workspaces are reused safely);
+releases any task-local workspace for generic `AbstractFloat` types.
 """
 function wig_temp_free()
+    delete!(task_local_storage(), _TLS_WS_KEY)
     return nothing
 end
 

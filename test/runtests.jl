@@ -439,6 +439,48 @@ using Quadmath
             @test abs(v128[k] - ref128) < Float128(1.0e-29)
         end
 
+        # Nodal-zero 6-j meeting point regression tests
+        for (tj1, tj2, tj3, tj4, tj5) in [(4, 6, 4, 8, 6), (4, 12, 14, 18, 12), (4, 22, 20, 22, 6), (6, 8, 12, 12, 12)]
+            lo_n, hi_n, vn = wig6jj_all_j6(tj1, tj2, tj3, tj4, tj5)
+            for (k, tj6) in enumerate(lo_n:2:hi_n)
+                @test isapprox(vn[k], wig6jj(tj1, tj2, tj3, tj4, tj5, tj6); atol = 1.0e-13, rtol = 1.0e-12)
+            end
+        end
+
         @test wig6jj_all_j6(2, 2, 10, 4, 4) == (1, -1, Float64[])
+    end
+
+    @testset "Adversarial edge cases (Float16/Float32, typemin, ArgumentError, UInt256 rounding)" begin
+        # Float16 & Float32 exactness (no NaN / underflow corruption)
+        @test isapprox(Float64(wig3jj(Float16, 30, 60, 80, 4, 4, -8)), wig3jj(30, 60, 80, 4, 4, -8); rtol = 5.0e-3)
+        @test isapprox(Float64(wig3jj(Float16, 400, 400, 400, -20, 120, -100)), wig3jj(400, 400, 400, -20, 120, -100); rtol = 5.0e-3)
+        @test isapprox(Float64(wig6jj(Float16, 40, 40, 40, 40, 40, 40)), wig6jj(40, 40, 40, 40, 40, 40); rtol = 5.0e-3)
+        _, _, v16_3 = wig3jj_all_j3(Float16, 16, 16, 0, 0)
+        @test all(isfinite, v16_3)
+        _, _, v16_6 = wig6jj_all_j6(Float16, 10, 10, 10, 10, 10)
+        @test all(isfinite, v16_6)
+        _, _, v32_3 = wig3jj_all_j3(Float32, 200, 200, 180, -140)
+        @test all(isfinite, v32_3)
+        _, _, v32_6 = wig6jj_all_j6(Float32, 460, 160, 300, 380, 460)
+        @test all(isfinite, v32_6)
+
+        # typemin(Int) & typemin(Int128) safety
+        @test wig3jj_all_j3(4, 4, typemin(Int), 0) == (1, -1, Float64[])
+        @test wig3jj(4, 4, 4, typemin(Int), 0, 0) == 0.0
+        m = Wigxjpf.Mwi()
+        Wigxjpf.mwi_set_i128!(m, typemin(Int128))
+        @test m.neg && m.len == 2 && m.limbs[1] == 0 && m.limbs[2] == (UInt64(1) << 63)
+
+        # _u256_to_f64 single-rounded exactness
+        u = (0x8f7dbd3f379ee8d1, 0x0b335fb6e2bb7dc8, 0xa53f8facaf896bf4, 0x0000000000000001)
+        exact_u = Float64(
+            BigInt(u[1]) + (BigInt(u[2]) << 64) + (BigInt(u[3]) << 128) + (BigInt(u[4]) << 192)
+        )
+        @test Wigxjpf._u256_to_f64(u) == exact_u
+
+        # Public input validation throws ArgumentError
+        @test_throws ArgumentError wig_table_init(-1, 3)
+        @test_throws ArgumentError wig_table_init(10, 5)
+        @test_throws ArgumentError wig_temp_init(-1)
     end
 end

@@ -96,6 +96,10 @@ end
 buf = zeros(Float64, 512)
 function bench_sg3(name, tj1, tj2, tm1, tm2, N)
     lo, hi = wig3jj_all_j3!(buf, tj1, tj2, tm1, tm2)
+    for (k, tj3) in enumerate(lo:2:hi)
+        ref = wig3jj(tj1, tj2, tj3, tm1, tm2, -(tm1 + tm2))
+        abs(buf[k] - ref) < 1.0e-12 || error("wig3jj_all_j3! accuracy regression at tj3=$tj3")
+    end
     alloc = @allocated wig3jj_all_j3!(buf, tj1, tj2, tm1, tm2)
     alloc == 0 || error("wig3jj_all_j3! allocation regression: $alloc B")
     t0 = time_ns()
@@ -121,6 +125,10 @@ end
 
 function bench_sg6(name, tj1, tj2, tj3, tj4, tj5, N)
     lo, hi = wig6jj_all_j6!(buf, tj1, tj2, tj3, tj4, tj5)
+    for (k, tj6) in enumerate(lo:2:hi)
+        ref = wig6jj(tj1, tj2, tj3, tj4, tj5, tj6)
+        abs(buf[k] - ref) < 1.0e-12 || error("wig6jj_all_j6! accuracy regression at tj6=$tj6")
+    end
     alloc = @allocated wig6jj_all_j6!(buf, tj1, tj2, tj3, tj4, tj5)
     alloc == 0 || error("wig6jj_all_j6! allocation regression: $alloc B")
     t0 = time_ns()

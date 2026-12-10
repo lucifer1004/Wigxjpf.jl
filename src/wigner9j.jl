@@ -55,16 +55,16 @@ function _wig9jj_core(
         (tj1 + tj2 + tj3) >> 1, (tj4 + tj5 + tj6) >> 1, (tj7 + tj8 + tj9) >> 1,
         (tj1 + tj4 + tj7) >> 1, (tj2 + tj5 + tj8) >> 1, (tj3 + tj6 + tj9) >> 1,
         (tj1 + tj9 + tx_max) >> 1, (tj4 + tj8 + tx_max) >> 1, (tj2 + tj6 + tx_max) >> 1,
-        (tj1 + tj4 + tj8 + tj9) >> 1, (tj2 + tj5 + tj4 + tj6) >> 1, (tj3 + tj6 + tj1 + tj2) >> 1,
-        (tj4 + tj7 + tj9 + tx_max) >> 1, (tj1 + tj7 + tj8 + tx_max) >> 1,
-        (tj5 + tj8 + tx_max + tj6) >> 1, (tj2 + tj8 + tj4 + tx_max) >> 1,
-        (tj6 + tj9 + tj1 + tx_max) >> 1, (tj3 + tj9 + tx_max + tj2) >> 1,
+        (tj1 + tj4 + tj8 + tj9) >> 1, (tj8 + tj2 + tj6 + tj4) >> 1, (tj6 + tj9 + tj1 + tj2) >> 1,
+        (tj4 + tj7 + tj9 + tx_max) >> 1, (tj7 + tj1 + tx_max + tj8) >> 1,
+        (tj2 + tj5 + tj4 + tx_max) >> 1, (tj5 + tj8 + tx_max + tj6) >> 1,
+        (tj3 + tj6 + tx_max + tj1) >> 1, (tj9 + tj3 + tj2 + tx_max) >> 1,
         tx_max + 1,
     ) + 1
 
     tbl = _get_prime_table(max_f)
     np = Int(tbl.n_primes_for[max_f + 1])
-    ws = _ensure_workspace!(_get_workspace(), np)
+    ws = _ensure_workspace!(_get_workspace(T), np)
     fe = tbl.fact_exp
 
     s1_1 = (tj1 + tj4 + tj7) >> 1

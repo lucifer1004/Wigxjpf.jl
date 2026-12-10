@@ -236,7 +236,7 @@ function _wig6jj_mwi(
     max_f = max(kmax + 1, s1 + 1, s2 + 1, s3 + 1, s4 + 1)
     tbl = _get_prime_table(max_f)
     np = Int(tbl.n_primes_for[max_f + 1])
-    ws = _ensure_workspace!(_get_workspace(), np)
+    ws = _ensure_workspace!(_get_workspace(T), np)
 
     sum_mwi = _racah_6j_sum_mwi!(
         ws.sum_mwi, ws.min_exp, ws.term_mwi, ws.term_exp,

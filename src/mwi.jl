@@ -56,7 +56,7 @@ end
         return x
     end
     neg = v < 0
-    u = neg ? UInt128(-v) : UInt128(v)
+    u = neg ? reinterpret(UInt128, -v) : UInt128(v)
     lo = u % UInt64
     hi = (u >> 64) % UInt64
     if hi == 0
@@ -145,11 +145,32 @@ end
     return x
 end
 
+# Single-rounded (<= 0.5 ULP) conversion from UInt256 to Float64 using top 64 bits + sticky bit
 @inline function _u256_to_f64(u::UInt256)::Float64
-    return Float64(u[1]) +
-        ldexp(Float64(u[2]), 64) +
-        ldexp(Float64(u[3]), 128) +
-        ldexp(Float64(u[4]), 192)
+    if u[4] != 0
+        hi, mid = u[4], u[3]
+        lz = leading_zeros(hi)
+        top64 = lz == 0 ? hi : ((hi << lz) | (mid >> (64 - lz)))
+        sticky = (lz == 0 ? (mid != 0) : ((mid << lz) != 0)) || u[2] != 0 || u[1] != 0
+        sticky && (top64 |= UInt64(1))
+        return ldexp(Float64(top64), 192 - lz)
+    elseif u[3] != 0
+        hi, mid = u[3], u[2]
+        lz = leading_zeros(hi)
+        top64 = lz == 0 ? hi : ((hi << lz) | (mid >> (64 - lz)))
+        sticky = (lz == 0 ? (mid != 0) : ((mid << lz) != 0)) || u[1] != 0
+        sticky && (top64 |= UInt64(1))
+        return ldexp(Float64(top64), 128 - lz)
+    elseif u[2] != 0
+        hi, mid = u[2], u[1]
+        lz = leading_zeros(hi)
+        top64 = lz == 0 ? hi : ((hi << lz) | (mid >> (64 - lz)))
+        sticky = lz == 0 ? (mid != 0) : ((mid << lz) != 0)
+        sticky && (top64 |= UInt64(1))
+        return ldexp(Float64(top64), 64 - lz)
+    else
+        return Float64(u[1])
+    end
 end
 
 @inline function mwi_copy!(dst::Mwi, src::Mwi)
@@ -479,12 +500,11 @@ function mwi_to_mantissa_exp(::Type{Float64}, x::Mwi)
 end
 
 # Generic high-precision extraction (Float128, Double64, BigFloat, Arb, etc.):
-# accumulates top limbs scaled to [1, 2) with exact binary exponent `exp2`!
+# accumulates top limbs scaled to [1, 2^64) with exact binary exponent `exp2`!
 function mwi_to_mantissa_exp(::Type{T}, x::Mwi) where {T <: AbstractFloat}
     n = x.len
     n == 0 && return zero(T), 0
     limbs = x.limbs
-    # Number of 64-bit limbs needed to exceed precision(T) + 64 guard bits
     prec_bits = try
         precision(T)
     catch
@@ -496,13 +516,20 @@ function mwi_to_mantissa_exp(::Type{T}, x::Mwi) where {T <: AbstractFloat}
     @inbounds for i in (n - n_take + 1):n
         acc = acc * inv2_64 + T(limbs[i])
     end
-    # acc equals value * 2^(-64*(n - 1))
     exp2 = 64 * (n - 1)
     return (x.neg ? -acc : acc), exp2
 end
 
 # Compute exact signed value of `S / D * sqrt(P / Q)` in type `T` with full
 # exponent tracking (zero intermediate overflow/underflow even for 1e-300..1e300!).
+@inline function _eval_rational_radical(
+        ::Type{T}, S::Mwi, D::Mwi, P::Mwi, Q::Mwi,
+        flip_sign::Bool
+    ) where {T <: Union{Float16, Float32}}
+    # Narrow IEEE floats compute cleanly in Float64 (53 bits >> 11/24 bits) and round once!
+    return T(_eval_rational_radical(Float64, S, D, P, Q, flip_sign))
+end
+
 function _eval_rational_radical(
         ::Type{T}, S::Mwi, D::Mwi, P::Mwi, Q::Mwi,
         flip_sign::Bool

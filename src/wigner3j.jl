@@ -15,8 +15,8 @@ end
         tm1::Int, tm2::Int, tm3::Int
     )
     (tj1 < 0 || tj2 < 0 || tj3 < 0) && return false
+    (tm1 < -tj1 || tm1 > tj1 || tm2 < -tj2 || tm2 > tj2 || tm3 < -tj3 || tm3 > tj3) && return false
     (tm1 + tm2 + tm3 != 0) && return false
-    (abs(tm1) > tj1 || abs(tm2) > tj2 || abs(tm3) > tj3) && return false
     # Parity checks: (tj_i - tm_i) even and (tj1 + tj2 + tj3) even
     (((tj1 - tm1) | (tj2 - tm2) | (tj3 - tm3) | (tj1 + tj2 + tj3)) & 1) != 0 && return false
     # Triangle inequalities
@@ -63,7 +63,7 @@ function _wig3jj_mwi(
     max_f = J + 1
     tbl = _get_prime_table(max_f)
     np = Int(tbl.n_primes_for[max_f + 1])
-    ws = _ensure_workspace!(_get_workspace(), np)
+    ws = _ensure_workspace!(_get_workspace(T), np)
 
     fe = tbl.fact_exp
     max_e = ws.min_exp   # stores max denominator exponent across k = kmin..kmax

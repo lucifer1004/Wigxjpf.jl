@@ -7,7 +7,7 @@
 
 # Introduction
 
-[Wigxjpf.jl](https://github.com/lucifer1004/Wigxjpf.jl) is a **pure-Julia, zero-dependency** implementation of the [WIGXJPF](http://fy.chalmers.se/subatom/wigxjpf/) algorithm (Johansson & Forssén 2016), evaluating Wigner 3-j, 6-j, and 9-j symbols accurately using prime factorization and zero-allocation multi-word integer arithmetic — plus the Schulten–Gordon (1975) bidirectional three-term recurrence (`wig3jj_all_j3` / `wig3jj_all_j3!`) for vectorized `j₃` sweeps.
+[Wigxjpf.jl](https://github.com/lucifer1004/Wigxjpf.jl) is a **pure-Julia, zero-dependency** implementation of the [WIGXJPF](http://fy.chalmers.se/subatom/wigxjpf/) algorithm (Johansson & Forssén 2016), evaluating Wigner 3-j, 6-j, and 9-j symbols accurately using prime factorization and zero-allocation multi-word integer arithmetic — plus the Schulten–Gordon (1975) bidirectional three-term recurrences (`wig3jj_all_j3` / `wig3jj_all_j3!` and `wig6jj_all_j6` / `wig6jj_all_j6!`) for vectorized sweeps.
 
 - **Zero binary dependencies**: no `Wigxjpf_jll` or C library required; works identically on Linux, macOS (Intel & Apple Silicon), Windows, and ARM64.
 - **Arbitrary floating-point precision on all platforms**: `Float64`, `Float128` (`Quadmath.jl`), `Double64` (`DoubleFloats.jl`), `BigFloat`, or any `AbstractFloat` — including `Float128` on macOS and ARM64.
